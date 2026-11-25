@@ -194,6 +194,10 @@ unittest() { debug("hello"); }
 #define DZ_MEM_ALIGN_SIZE			( 16 )
 #define DZ_MEM_INIT_SIZE			( 16 * 1024 * 1024 )
 
+/* defined by vg's benchmark build to count the filled vectors of each column */
+#ifndef DZ_PROBE_COLUMN
+#define DZ_PROBE_COLUMN(_spos, _epos)
+#endif
 #define DZ_CELL_MIN					( INT16_MIN )
 #define DZ_CELL_MAX					( INT16_MAX )
 #define DZ_CELL_MARGIN				( 32 )
@@ -1958,6 +1962,7 @@ unittest() {
 	} \
 dz_pp_cat(_forefront_, __LINE__):; \
 	/* create cap object that contains [spos, epos) range (for use in the traceback routine), adding forward range since that is now used for traceback*/ \
+	DZ_PROBE_COLUMN(w.r.spos, w.r.epos); \
 	struct dz_cap_s *cap = _end_column(cdp, w.r.spos, w.r.epos, w.fr); \
 	int32_t inc = _hmax_vector(maxv); \
 	if(dz_cmp_max(inc, w.inc)) { w.inc = inc; w.mcap = cap; }/* update max; the actual score (absolute score accumulated from the origin) is expressed as max + inc; 2 x cmov */ \
