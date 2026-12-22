@@ -339,23 +339,46 @@ static void test_trace(void) {
                                          0,
 #endif
                                          dz_unittest_query_length);
+	ut_assert(q != NULL);
 	struct dz_forefront_s const *forefront = NULL;
 	struct dz_alignment_s *aln = NULL;
 
-    struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
-	forefront = dz_extend(dz, q, &aln_init.root, 1, "A", 1, 1, aln_init.xt);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	forefront = dz_extend(dz, q, &aln_init.root, 1, dz_ut_sel("A", "\x0", "M"), 1, 1, aln_init.xt);
+	ut_assert(forefront != NULL && forefront->max == dz_ut_sel(2, 2, 5));
 	aln = dz_trace(dz, forefront);
+	ut_assert(aln != NULL && aln->score == dz_ut_sel(2, 2, 5));
+	ut_assert(aln->ref_length == 1 && aln->query_length == 1 && aln->path_length == 1);
+	ut_assert(strcmp((char const *)aln->path, "\x02") == 0);	/* '=' with the default DZ_CIGAR_OP */
+	ut_assert(aln->match_count == 1 && aln->mismatch_count == 0 && aln->ins_count == 0 && aln->del_count == 0);
+	ut_assert(aln->span_length == 1);
+	ut_assert(aln->span[0].id == 1 && aln->span[0].offset == 0 && aln->span[1].offset == 1);
 
-	forefront = dz_extend(dz, q, &forefront, 1, "GC", 2, 2, aln_init.xt);
+	forefront = dz_extend(dz, q, &forefront, 1, dz_ut_sel("GC", "\x2\x1", "AT"), 2, 2, aln_init.xt);
+	ut_assert(forefront != NULL && forefront->max == dz_ut_sel(6, 6, 14));
 	aln = dz_trace(dz, forefront);
+	ut_assert(aln != NULL && aln->score == dz_ut_sel(6, 6, 14));
+	ut_assert(aln->ref_length == 3 && aln->query_length == 3 && aln->path_length == 3);
+	ut_assert(strcmp((char const *)aln->path, "\x02\x02\x02") == 0);
+	ut_assert(aln->match_count == 3 && aln->mismatch_count == 0 && aln->ins_count == 0 && aln->del_count == 0);
+	ut_assert(aln->span_length == 2);
+	ut_assert(aln->span[0].id == 1 && aln->span[0].offset == 0);
+	ut_assert(aln->span[1].id == 2 && aln->span[1].offset == 1 && aln->span[2].offset == 3);
 
-	forefront = dz_extend(dz, q, &forefront, 1, "TTTT", 4, 3, aln_init.xt);
+	forefront = dz_extend(dz, q, &forefront, 1, dz_ut_sel("TTTT", "\x3\x3\x3\x3", "LVQT"), 4, 3, aln_init.xt);
+	ut_assert(forefront != NULL && forefront->max == dz_ut_sel(14, 14, 32));
 	aln = dz_trace(dz, forefront);
+	ut_assert(aln != NULL && aln->score == dz_ut_sel(14, 14, 32));
+	ut_assert(aln->ref_length == 7 && aln->query_length == 7 && aln->path_length == 7);
+	ut_assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02") == 0);
+	ut_assert(aln->match_count == 7 && aln->mismatch_count == 0 && aln->ins_count == 0 && aln->del_count == 0);
+	ut_assert(aln->span_length == 3);
+	ut_assert(aln->span[0].id == 1 && aln->span[0].offset == 0);
+	ut_assert(aln->span[1].id == 2 && aln->span[1].offset == 1);
+	ut_assert(aln->span[2].id == 3 && aln->span[2].offset == 3 && aln->span[3].offset == 7);
 
-	(void)aln;
 	dz_destroy(dz);
 }
-
 
 int main(void)
 {
