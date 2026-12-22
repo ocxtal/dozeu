@@ -53,6 +53,7 @@ extern "C" {
 #include <assert.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -413,7 +414,7 @@ void *dz_malloc(
 		debug("posix_memalign failed");
 		dz_trap(); return(NULL);
 	}
-	debug("posix_memalign(%p), size(%lu)", ptr, size);
+	debug("posix_memalign(%p), size(%zu)", ptr, size);
 	return((void *)((uint8_t *)ptr + DZ_MEM_MARGIN_SIZE));
 }
 static __dz_force_inline
@@ -563,7 +564,7 @@ void dz_mem_log_stack(
     fprintf(stderr, "Dozeu stack blocks:\n");
     struct dz_mem_block_s *blk = &(mem->blk);
     while (blk != NULL) {
-        fprintf(stderr, "\t%p\t%lu\n", blk, blk->size);
+        fprintf(stderr, "\t%p\t%zu\n", blk, blk->size);
         blk = blk->next;
     }
 }
@@ -590,7 +591,7 @@ void *dz_mem_malloc(
     if(dz_mem_stack_rem(mem) < size) {
         if(dz_mem_add_stack(mem, size)) {
 			/* Report a failed allocation. */
-			dz_die("Allocation of %lu bytes failed", size);
+			dz_die("Allocation of %zu bytes failed", size);
             return NULL;
 		}
     }
@@ -609,12 +610,12 @@ uint64_t dz_mem_stream_reserve(
 	struct dz_mem_s *mem,
 	size_t size)
 {
-	debug("Reserve %lu bytes for stream", size);
+	debug("Reserve %zu bytes for stream", size);
     mem->stack.reservation_remaining = size;
 	/* We cheat and just use a whole block as a run. */
 	if(dz_likely(dz_mem_stack_rem(mem) < size)) {
 		if (dz_mem_add_stack(mem, size)) {
-            dz_error("Could not reserve %lu bytes", size);
+            dz_error("Could not reserve %zu bytes", size);
             return 1;
         }
         return 0;
@@ -645,18 +646,18 @@ void *dz_mem_stream_alloc_begin(
 {
 	if(dz_mem_stack_rem(mem) < size || mem->stack.being_allocated != 0) {
         if (dz_mem_stack_rem(mem) < size) {
-		    dz_error("Asked to allocate %lu bytes, but only %lu bytes remain on stack", size, dz_mem_stack_rem(mem));
+		    dz_error("Asked to allocate %zu bytes, but only %zu bytes remain on stack", size, dz_mem_stack_rem(mem));
         } else if (mem->stack.being_allocated != 0) {
-            dz_error("Asked to allocate %lu bytes, but another allocaton of %lu bytes is already in progress", size, mem->stack.being_allocated);
+            dz_error("Asked to allocate %zu bytes, but another allocaton of %" PRIu64 " bytes is already in progress", size, mem->stack.being_allocated);
         }
         return NULL;
 	}
     if (mem->stack.reservation_remaining < size) {
-        dz_error("Asked to allocate %lu bytes, but only %lu bytes remain in reservation", size, mem->stack.reservation_remaining);
+        dz_error("Asked to allocate %zu bytes, but only %" PRIu64 " bytes remain in reservation", size, mem->stack.reservation_remaining);
         return NULL;
     }
 	void *ptr = (void *)mem->stack.top;
-	debug("Begin allocating %lu bytes (%p) from %lu in reservation", size, ptr, mem->stack.reservation_remaining);
+	debug("Begin allocating %zu bytes (%p) from %" PRIu64 " in reservation", size, ptr, mem->stack.reservation_remaining);
 	/* Reserve this area above the stack */
 	mem->stack.being_allocated = size;
     return(ptr);
@@ -689,7 +690,7 @@ uint64_t dz_mem_stream_alloc_end(
 	struct dz_mem_s *mem,
 	size_t size)
 {
-	debug("Finish allocating %lu bytes (%p)", size, mem->stack.top);
+	debug("Finish allocating %zu bytes (%p)", size, mem->stack.top);
     if(size > mem->stack.being_allocated) {
 		/* Too much memory was used vs. what we set aside for the stream. */
 		debug("That was too many");
@@ -742,7 +743,7 @@ void *dz_mem_stream_right_alloc(
 		return ptr;
 	}
 	void* right_aligned_ptr = (void*)((uint8_t*)ptr + (alloc_size - data_size));
-	debug("Allocated %lu items of %lu bytes each padded to %lu: block %p and right-aligned array %p", items, size, alignment, ptr, right_aligned_ptr);
+	debug("Allocated %zu items of %zu bytes each padded to %zu: block %p and right-aligned array %p", items, size, alignment, ptr, right_aligned_ptr);
 	return right_aligned_ptr;
 }
                      
@@ -755,7 +756,7 @@ void *dz_mem_stream_right_alloc(
 
 #define _calc_max_slice_size(_sp, _ep) ({ \
     size_t max_slice_size = (2 * ((_ep) - (_sp)) * sizeof(struct dz_swgv_s)); \
-    debug("sp(%lu), ep(%lu), max_slice_size(%lu)", (size_t) (_sp), (size_t) (_ep), max_slice_size); \
+    debug("sp(%zu), ep(%zu), max_slice_size(%zu)", (size_t) (_sp), (size_t) (_ep), max_slice_size); \
     max_slice_size; \
 })
 /*
@@ -772,7 +773,7 @@ void *dz_mem_stream_right_alloc(
     size_t head_cap_size = sizeof(struct dz_head_s); \
     size_t end_cap_size = sizeof(struct dz_forefront_s); \
 	size_t next_req = forefront_arr_size + head_cap_size + est_column_size + end_cap_size; \
-	debug("sp(%lu), ep(%lu), nt(%lu), forefront_arr_size(%lu), head_cap_size(%lu), est_column_size(%lu), end_cap_size(%lu), next_req(%lu)", (size_t) (_sp), (size_t) (_ep), (size_t) (_nt), forefront_arr_size, head_cap_size, est_column_size, end_cap_size, next_req); \
+	debug("sp(%zu), ep(%zu), nt(%zu), forefront_arr_size(%zu), head_cap_size(%zu), est_column_size(%zu), end_cap_size(%zu), next_req(%zu)", (size_t) (_sp), (size_t) (_ep), (size_t) (_nt), forefront_arr_size, head_cap_size, est_column_size, end_cap_size, next_req); \
 	next_req; \
 })
 /*
@@ -794,7 +795,7 @@ void *dz_mem_stream_right_alloc(
 	(_head)->rch = (_rch);						/* rch for the first column */ \
 	(_head)->n_forefronts = (_n_forefronts);	/* record n_forefronts */ \
 	(_head)->fr.spos = 0; (_head)->fr.epos = 0;	/* a head caps no column, so it carries no forward range */ \
-	debug("create head cap(%p), n_forefronts(%lu)", _head, (uint64_t)(_n_forefronts)); \
+	debug("create head cap(%p), n_forefronts(%" PRIu64 ")", _head, (uint64_t)(_n_forefronts)); \
 	dz_cap(_head); \
 })
 /*
@@ -853,7 +854,7 @@ void *dz_mem_stream_right_alloc(
 		dz_mem_stream_reserve(dz_mem(self), next_req_split); \
 		cap = _init_cap(0, _rch, &cap, 1); \
 	} \
-	debug("create column(%p), [%u, %u), span(%u), rrem(%ld), max(%d), inc(%d)", cap, (_w).fr.spos, (_w).fr.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, (_w).inc); \
+	debug("create column(%p), [%u, %u), span(%u), rrem(%" PRId64 "), max(%d), inc(%d)", cap, (_w).fr.spos, (_w).fr.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, (_w).inc); \
 	/* start array slice allocation */ \
 	struct dz_swgv_s *slice_data = dz_swgv(dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size((_w).fr.spos, (_w).fr.epos))); \
 	/* return array pointer */ \
@@ -1243,7 +1244,7 @@ struct dz_alignment_init_s dz_align_init(
     for(size_t p = 0; p < max_gap_vec_len; p++) {
         __m128i const f = s;
         if (_test_xdrop(s, xtv)) {
-            debug("p(%lu)", p);
+            debug("p(%zu)", p);
             w.r.epos = p;
             break;
         }
@@ -1467,7 +1468,7 @@ struct dz_query_s *dz_pack_query_forward(
         }
     #endif
 
-	debug("qlen(%lu), q(%.*s)", qlen, (int)qlen, query);
+	debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
 	return(q);
 }
 static __dz_vectorize
@@ -1557,7 +1558,7 @@ struct dz_query_s *dz_pack_query_reverse(
         }
     #endif
 
-	debug("qlen(%lu), q(%.*s)", qlen, (int)qlen, query);
+	debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
 	return(q);
 }
 
@@ -1612,7 +1613,7 @@ struct dz_query_s *dz_pack_query_forward(
 			a[i + 1] = 0;
 		}
 	}
-	debug("qlen(%lu), q(%s)", qlen, query);
+	debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
 	return(q);
 }
 static __dz_vectorize
@@ -1669,7 +1670,7 @@ struct dz_query_s *dz_pack_query_reverse(
 		}
 	}
 
-	debug("qlen(%lu), q(%s)", qlen, query);
+	debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
 	return(q);
 }
 #endif
@@ -1730,7 +1731,7 @@ struct dz_query_s *dz_pack_query(
 		w.rsum = dz_max2(w.rsum, forefronts[i]->rsum); \
 		w.rcnt = dz_max2(w.rcnt, forefronts[i]->rcnt); \
 		if(init_s != 0) { w.max = dz_max2(w.max, forefronts[i]->max); } \
-		debug("i(%lu, %p), r [%u, %u), fr [%u, %u),  inc(%d), max(%d)", i, forefronts[i], forefronts[i]->r.spos, forefronts[i]->r.epos, forefronts[i]->fr.spos, forefronts[i]->fr.epos, forefronts[i]->inc, forefronts[i]->max); \
+		debug("i(%zu, %p), r [%u, %u), fr [%u, %u),  inc(%d), max(%d)", i, forefronts[i], forefronts[i]->r.spos, forefronts[i]->r.epos, forefronts[i]->fr.spos, forefronts[i]->fr.epos, forefronts[i]->inc, forefronts[i]->max); \
 	} \
 	w.fr.spos = w.fr.spos > INT32_MAX ? 0 : w.fr.spos; \
 	w.fr.epos = dz_min2(w.fr.epos, query->blen);						/* make sure epos and p-iteration index is no larger than blen */ \
@@ -1738,7 +1739,7 @@ struct dz_query_s *dz_pack_query(
 	if(init_s != 0) { \
 		for(size_t i = 0; i < n_forefronts; i++) { \
 			adj[i] = w.max - (forefronts[i]->max - forefronts[i]->inc);	/* base = max - inc */ \
-			debug("i(%lu), adj(%lu)", i, adj[i]); \
+			debug("i(%zu), adj(%" PRIu64 ")", i, adj[i]); \
 		} \
 	} \
 	/* once; merge incoming vectors */ \
@@ -1749,7 +1750,7 @@ struct dz_query_s *dz_pack_query(
 	} \
 	/* paste the last vectors */ \
 	for(size_t i = 0; i < n_forefronts; i++) { \
-        debug("Add column %lu", i); \
+        debug("Add column %zu", i); \
 		struct dz_swgv_s const *tdp = dz_cswgv(forefronts[i]) - forefronts[i]->r.epos; \
 		__m128i const adjv = _mm_set1_epi16(init_s == 0 ? 0 : adj[i]); \
 		for(uint64_t p = forefronts[i]->fr.spos; p < forefronts[i]->fr.epos; p++) { \
@@ -1883,7 +1884,7 @@ struct dz_forefront_s const *dz_extend_intl(
 
 	while(rrem != 0 && w.fr.spos < w.fr.epos) {
 		pdp = _fill_column(w, pdp, query, rt, rrem, xt, init_s); rrem += dir;
-		debug("rrem(%d), [%u, %u)", rrem, w.fr.spos, w.fr.epos);
+		debug("rrem(%" PRId64 "), [%u, %u)", rrem, w.fr.spos, w.fr.epos);
 	}
 	return(_end_matrix(pdp, &w, rrem));					/* update max vector (pdp always points at the last vector) */
 }
@@ -1985,7 +1986,7 @@ uint64_t dz_calc_max_qpos(struct dz_forefront_s const *forefront)
 			zcnt += zcnt>>2; zcnt &= 0x3333;				/* shrq, addq, andq; chain length might be shorter */
 			zcnt += zcnt>>4; zcnt &= 0x0f0f;
 			zcnt += zcnt>>8; zcnt &= 0x00ff;
-			debug("found, eq(%lx), zcnt(%lu), idx(%lu)", eq, zcnt, p * L + zcnt);
+			debug("found, eq(%" PRIx64 "), zcnt(%" PRIu64 "), idx(%" PRIu64 ")", eq, zcnt, p * L + zcnt);
 			return(p * L + zcnt);
 		}
 	}
@@ -2022,7 +2023,7 @@ uint64_t dz_calc_max_pos(struct dz_forefront_s const *forefront)
 #define _load_prev_cap(_l, _score, _idx) ({ \
 	while(1) { \
 		cap = pcap; pcap = _unwind_cap(cap); \
-		debug("idx(%lu), cap(%p), pcap(%p), [%u, %u)", idx, cap, pcap, pcap->r.spos, pcap->r.epos); \
+		debug("idx(%" PRIu64 "), cap(%p), pcap(%p), [%u, %u)", idx, cap, pcap, pcap->r.spos, pcap->r.epos); \
 		/* escape if not head */ \
 		if(dz_likely(!_is_head(pcap))) { \
             break; \
@@ -2036,15 +2037,15 @@ uint64_t dz_calc_max_pos(struct dz_forefront_s const *forefront)
 		/* merging vector; load contents to find an edge */ \
 		uint16_t prev_score = _s(_l, cap, idx) + pcap->r.spos;		/* adj */ \
 		size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
-		debug("merging vector, %s(%d), n_forefronts(%lu)", #_l, prev_score, n_forefronts); \
+		debug("merging vector, %s(%d), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
 		for(size_t i = 0; i < n_forefronts; i++) { \
 			struct dz_forefront_s const *ff = forefront_arr[_idx(i)]; \
 			pcap = dz_ccap(ff); \
-			debug("i(%lu), %s(%d, %d), max(%d), inc(%d), [%u, %u)", i, #_l, prev_score, (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), ff->max, ff->inc, ff->r.spos, ff->r.epos); \
+			debug("i(%zu), %s(%d, %d), max(%d), inc(%d), [%u, %u)", i, #_l, prev_score, (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), ff->max, ff->inc, ff->r.spos, ff->r.epos); \
 			/* adj[i] = w.max - (ffs[i]->max - ffs[i]->inc); base = max - inc */ \
 			/* This is also needed for correctly respecting the band boundaries during traceback. Else out of band columns may be merged incorrectly */ \
-			if(!dz_inside(pcap->fr.spos, _vector_idx(idx), pcap->fr.epos)) { debug("out of range(%u), [%u, %u)", _vector_idx(idx), pcap->fr.spos, pcap->fr.epos); continue; } \
-			if(prev_score == (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc))) { debug("found, i(%lu), id(%u), prev_score(%d), score(%d), max(%d), inc(%d)", i, dz_cff(pcap)->rid, prev_score, _s(_l, pcap, idx), ff->max, ff->inc); break; } \
+			if(!dz_inside(pcap->fr.spos, _vector_idx(idx), pcap->fr.epos)) { debug("out of range(%" PRIu64 "), [%u, %u)", _vector_idx(idx), pcap->fr.spos, pcap->fr.epos); continue; } \
+			if(prev_score == (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc))) { debug("found, i(%zu), id(%u), prev_score(%d), score(%d), max(%d), inc(%d)", i, dz_cff(pcap)->rid, prev_score, _s(_l, pcap, idx), ff->max, ff->inc); break; } \
 		} \
 		_push_span(dz_cff(pcap)->rid);								/* push segment info */ \
 		_score = _s(_l, pcap, idx); \
@@ -2095,7 +2096,7 @@ struct dz_alignment_s *dz_trace(
 
 	/* traceback loop */
 	#define _debug(_label) { \
-		debug("test %s, idx(%lu), rbase(%d, %c), qbase(%c), c(%d), e(%d), f(%d), s(%d), score(%d, %d, %lu), diag(%d)", \
+		debug("test %s, idx(%" PRIu64 "), rbase(%d, %c), qbase(%c), c(%d), e(%d), f(%d), s(%d), score(%d, %" PRIu64 ", %d), diag(%d)", \
 			#_label, idx, rch, '-', '-', /*"ACGTNNNNNNNNNNNN"[rch & 0xff], "ANNNCNNNGNNNTNNN"[query->arr[idx]],*/ \
 			dz_rm_ofs(score), dz_rm_ofs(_s(e, cap, idx)), dz_rm_ofs(_s(f, cap, idx)), dz_rm_ofs(_s(s, pcap, idx - 1)), \
 			_pair_score(self, query, rch, idx), (uint64_t)dz_pair_eq(self, query, rch, idx), \
