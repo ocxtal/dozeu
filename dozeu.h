@@ -395,6 +395,10 @@ debug("%s (%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d)", #v,
  * @fn dz_malloc, dz_free
  * @brief aligned and margined malloc and free
  */
+#ifndef __cplusplus
+/* hidden in strict ISO C mode if a system header was included before this file */
+extern int posix_memalign(void **memptr, size_t alignment, size_t size);
+#endif
 static __dz_force_inline
 void *dz_malloc(
 	size_t size)
