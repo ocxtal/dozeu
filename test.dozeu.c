@@ -1,3 +1,4 @@
+#undef NDEBUG		/* always enable assert() in tests */
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
