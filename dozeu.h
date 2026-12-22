@@ -1790,22 +1790,25 @@ struct dz_query_s *dz_pack_query(
         } \
 		_store_vector(&cdp[p]); \
 	} \
-    if (first_drop < w.fr.epos) { \
-        /* we xdropped a contiguous block of vectors at the end of this column */\
-        w.fr.epos = first_drop; \
-        goto dz_pp_cat(_forefront_, __LINE__); \
-    } \
-    /* if reached the forefront of the query sequence, finish the extension */ \
+    /* \
+     * if not reached the forefront of the query sequence, try the extension. This is needed even when the vectors \
+     * at the end of this column are dropped: the last cell of the previous column may still be alive, and its \
+     * diagonal successor is the first cell of the vector just above the band. \
+     */ \
 	if(w.fr.epos < query->blen) { \
 		/* forefront extension; clip the column length if too long */ \
 		__m128i e = minv, s = minv; _update_vector(w.fr.epos); \
 		do { \
 			if(_test_xdrop(s, xtv)) { break; } \
             _store_vector(&cdp[w.fr.epos]); w.fr.epos++; w.r.epos++; \
+            first_drop = w.fr.epos; \
 			f = _mm_subs_epu16(f, gev8); s = _mm_subs_epu16(s, gev8); \
 		} while(w.fr.epos < query->blen); \
 	} \
-dz_pp_cat(_forefront_, __LINE__):; \
+    if (first_drop < w.fr.epos) { \
+        /* we xdropped a contiguous block of vectors at the end of this column */\
+        w.fr.epos = first_drop; \
+    } \
 	/* create cap object that contains [spos, epos) range (for use in the traceback routine), adding forward range since that is now used for traceback*/ \
 	struct dz_cap_s *cap = _end_column(cdp, w.r.spos, w.r.epos, w.fr); \
 	int32_t inc = _hmax_vector(maxv); \

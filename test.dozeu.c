@@ -326,6 +326,47 @@ static void test_extend_small(void) {
 	dz_destroy(dz);
 }
 
+#ifndef DZ_PROTEIN
+/* the optimal path crosses the vector boundary (row 15 -> 16) where the trailing vector is X-dropped */
+static void test_extend_xdrop_boundary(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTTGCAAGCTTACCCATGGTCA", "\x0\x1\x2\x3\x3\x2\x1\x0\x0\x2\x1\x3\x3\x0\x1\x1\x1\x0\x3\x2\x2\x3\x1\x0", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		24);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefronts[3] = { NULL };
+	uint16_t const xt = 4;		/* small enough to drop vector 2 at the tail of A */
+
+	/*
+	 * A: query[0, 15) with 3 mismatches, ends at the last cell of vector 1
+	 * B: query[0, 6), keeps vector 0 alive in C
+	 * C: query[15, 24); vector 1 is dropped at its first column, the path goes into vector 2
+	 */
+	forefronts[0] = dz_extend(dz, q, &aln_init.root, 1, dz_ut_sel("ACGATGCACGCTAAC", "\x0\x1\x2\x0\x3\x2\x1\x0\x1\x2\x1\x3\x0\x0\x1", ""), 15, 1, xt);
+	assert(forefronts[0] != NULL && forefronts[0]->max == 15);
+	forefronts[1] = dz_extend(dz, q, &aln_init.root, 1, dz_ut_sel("ACGTTG", "\x0\x1\x2\x3\x3\x2", ""), 6, 2, xt);
+	assert(forefronts[1] != NULL && forefronts[1]->max == 12);
+	forefronts[2] = dz_extend(dz, q, forefronts, 2, dz_ut_sel("CCATGGTCA", "\x1\x1\x0\x3\x2\x2\x3\x1\x0", ""), 9, 3, xt);
+	assert(forefronts[2] != NULL && forefronts[2]->max == 33);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefronts[2]);
+	assert(aln != NULL && aln->score == 33);
+	assert(aln->ref_length == 24 && aln->query_length == 24 && aln->path_length == 24);
+	assert(strcmp((char const *)aln->path,
+		"\x02\x02\x02\x01\x02\x02\x02\x02\x01\x02\x02\x02\x01\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+	assert(aln->match_count == 21 && aln->mismatch_count == 3 && aln->ins_count == 0 && aln->del_count == 0);
+	assert(aln->span_length == 2);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0);
+	assert(aln->span[1].id == 3 && aln->span[1].offset == 15 && aln->span[2].offset == 24);
+
+	dz_destroy(dz);
+}
+#endif
 
 /* short, exact matching sequences */
 static void test_trace(void) {
@@ -416,6 +457,9 @@ int main(void)
 	test_extend_base_revcomp();
 #endif
 	test_extend_small();
+#ifndef DZ_PROTEIN
+	test_extend_xdrop_boundary();
+#endif
 	test_trace();
 	test_trace_head_ins();
 	return(0);
