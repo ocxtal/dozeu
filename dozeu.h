@@ -2131,6 +2131,8 @@ struct dz_alignment_s *dz_trace(
         dz_trap();
     }
 _trace_tail:;
+	/* the root column is a vertical gap from the origin */
+	while(idx > 0) { *--path = (DZ_CIGAR_OP>>16) & 0xff; cnt[2]++; idx--; }
 	span++;				/* adjust root span */
 
 	/* finish alignment object */

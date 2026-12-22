@@ -378,6 +378,33 @@ static void test_trace(void) {
 	dz_destroy(dz);
 }
 
+/* the query has an extra base at the head; the insertion lives in the root column */
+static void test_trace_head_ins(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("TACGTACGTAC", "\x3\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", "WMATLVQTGKA"),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		11);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", "MATLVQTGKA"), 10, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == dz_ut_sel(14, 14, 41));
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == dz_ut_sel(14, 14, 41));
+	assert(aln->ref_length == 10 && aln->query_length == 11 && aln->path_length == 11);
+	assert(strcmp((char const *)aln->path, "\x03\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+	assert(aln->match_count == 10 && aln->mismatch_count == 0 && aln->ins_count == 1 && aln->del_count == 0);
+	assert(aln->span_length == 1);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0 && aln->span[1].offset == 11);
+
+	dz_destroy(dz);
+}
+
 int main(void)
 {
 	test_malloc();
@@ -390,5 +417,6 @@ int main(void)
 #endif
 	test_extend_small();
 	test_trace();
+	test_trace_head_ins();
 	return(0);
 }
