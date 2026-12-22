@@ -132,7 +132,9 @@ enum dz_alphabet {
 #endif // DZ_PROTEIN
 
 #ifdef DEBUG
-#  include "log.h"
+#  include <stdio.h>
+#  define debug(...)				{ dz_debug_impl(__VA_ARGS__, ""); }
+#  define dz_debug_impl(fmt, ...)	{ fprintf(stderr, "[%s: %s(%d)] " fmt "%s\n", __FILE__, __func__, __LINE__, __VA_ARGS__); }
 #else
 #  define debug(...)                ;
 #endif
