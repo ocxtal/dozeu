@@ -551,6 +551,36 @@ static void test_extend_query_tail(void) {
 }
 #endif
 
+/* the root is longer than the query; merging it must not write past the column at the end of the arena block */
+static void test_extend_short_query(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	char const *seq = dz_ut_sel("ACGT", "\x0\x1\x2\x3", "MKVL");
+	int32_t expected = 0;
+	for(size_t i = 0; i < 4; i++) {
+#ifdef DZ_PROTEIN
+		expected += dz_unittest_score_matrix[(seq[i] & 0x1f) * DZ_MAT_SIZE + (seq[i] & 0x1f)];
+#else
+		expected += 2;
+#endif
+	}
+	struct dz_query_s const *q = dz_pack_query(dz, seq,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		4);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 800);
+
+	/* leave room only for the merged column of the query */
+	struct dz_mem_s *mem = dz_mem(dz);
+	assert(dz_mem_malloc(mem, dz_mem_stack_rem(mem) - 512) != NULL);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, seq, 4, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == expected);
+
+	dz_destroy(dz);
+}
+
 /* dz_scan skips the head of the reference */
 static void test_scan(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
@@ -637,6 +667,7 @@ int main(void)
 #ifdef DZ_PROTEIN
 	test_extend_reverse_query();
 #endif
+	test_extend_short_query();
 	test_trace();
 	test_trace_head_ins();
 	test_scan();

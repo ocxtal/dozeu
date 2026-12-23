@@ -1792,7 +1792,8 @@ struct dz_query_s *dz_pack_query(
         debug("Add column %zu", i); \
 		struct dz_swgv_s const *tdp = dz_cswgv(forefronts[i]) - forefronts[i]->r.epos; \
 		__m128i const adjv = _mm_set1_epi16(init_s == 0 ? 0 : adj[i]); \
-		for(uint64_t p = forefronts[i]->fr.spos; p < forefronts[i]->fr.epos; p++) { \
+		/* the forefront may extend past the query end (e.g. the root), where the merged column is clipped */ \
+		for(uint64_t p = forefronts[i]->fr.spos; p < dz_min2(forefronts[i]->fr.epos, w.fr.epos); p++) { \
 			/* adjust offset */ \
 			__m128i e = _mm_subs_epu16(_mm_load_si128(&tdp[p].e), adjv); \
 			__m128i f = _mm_subs_epu16(_mm_load_si128(&tdp[p].f), adjv); \
