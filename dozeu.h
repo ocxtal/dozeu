@@ -1053,19 +1053,20 @@ void *dz_mem_stream_right_alloc(
 	__m128i const onesv = _mm_set1_epi16(-1); \
 	int const xfast = (uint32_t)xt >= (uint32_t)self->giv[0] + (L - 1) * self->gev[0];	/* the cells in a vector cannot drop each other */
 #define _init_xdrop() \
-	__m128i xkeep, maxv = _mm_set1_epi16(dz_add_ofs(w.inc)); \
+	__m128i xkeep, nmaxv = _mm_set1_epi16(~dz_add_ofs(w.inc)); \
 	__m128i const xtv = _mm_set1_epi16(xt);
 #define _xdrop_vector(_ts) { \
 	if(dz_likely(xfast)) { \
-		xkeep = _calc_xkeep(_ts, maxv); \
-		__m128i const tn = _mm_minpos_epu16(_mm_xor_si128(_ts, onesv)); \
-		maxv = _mm_max_epu16(maxv, _mm_xor_si128(_mm_shuffle_epi8(tn, bc0v), onesv)); \
+		/* complement for phminposuw; ~s <= ~max + X <=> s >= max - X */ \
+		__m128i const tu = _mm_xor_si128(_ts, onesv); \
+		xkeep = _mm_cmpeq_epi16(_mm_subs_epu16(tu, _mm_adds_epu16(nmaxv, xtv)), _mm_setzero_si128()); \
+		nmaxv = _mm_min_epu16(nmaxv, _mm_shuffle_epi8(_mm_minpos_epu16(tu), bc0v)); \
 	} else { \
 		__m128i tm = _mm_max_epu16(_ts, _mm_slli_si128(_ts, 2)); \
 		tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 4)); \
 		tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 8)); \
-		tm = _mm_max_epu16(tm, maxv); \
-		maxv = _mm_shuffle_epi8(tm, fbcv); \
+		tm = _mm_max_epu16(tm, _mm_xor_si128(nmaxv, onesv)); \
+		nmaxv = _mm_xor_si128(_mm_shuffle_epi8(tm, fbcv), onesv); \
 		xkeep = _calc_xkeep(_ts, tm); \
 	} \
 	s = _mm_and_si128(_ts, xkeep); \
@@ -1074,10 +1075,10 @@ void *dz_mem_stream_right_alloc(
 #define _extend_xdrop() { \
 	if(_mm_movemask_epi8(xkeep) != 0xffff) { break; } \
 	f = _mm_subs_epu16(_mm_max_epu16(f, _mm_subs_epu16(s, giv)), gev8); \
-	xkeep = _calc_xkeep(f, maxv); \
+	xkeep = _calc_xkeep(f, _mm_xor_si128(nmaxv, onesv)); \
 	s = _mm_and_si128(f, xkeep); \
 }
-#define _column_max()				( dz_rm_ofs(_mm_extract_epi16(maxv, 0)) )
+#define _column_max()				( dz_rm_ofs((uint16_t)~_mm_extract_epi16(nmaxv, 0)) )
 #else
 #define _init_xdrop_consts()		;
 #define _init_xdrop() \
