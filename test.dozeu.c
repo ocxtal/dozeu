@@ -595,6 +595,26 @@ static void test_scan(void) {
 	dz_destroy(dz);
 }
 
+#ifdef DZ_PROTEIN
+/* the reverse-packed query (negative length) aligns as the forward one */
+static void test_extend_reverse_query(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	char const *query = "AKGTQVLTAM";		/* reverse of MATLVQTGKA */
+	struct dz_query_s const *q = dz_pack_query(dz, &query[10],
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		-10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, "MATLVQTGKA", 10, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 47);
+
+	dz_destroy(dz);
+}
+#endif
+
 int main(void)
 {
 	test_malloc();
@@ -613,6 +633,9 @@ int main(void)
 #ifndef DZ_PROTEIN
 	test_extend_n();
 	test_extend_query_tail();
+#endif
+#ifdef DZ_PROTEIN
+	test_extend_reverse_query();
 #endif
 	test_trace();
 	test_trace_head_ins();

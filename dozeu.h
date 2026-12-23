@@ -1703,7 +1703,7 @@ struct dz_query_s *dz_pack_query_reverse(
 		/* continue the same conversion on the remainings */
 		a[dz_rounddown(qlen, sizeof(__m128i))] = _mm_extract_epi8(pv, 15);
 		for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) {
-			a[i + 1] = conv[(uint8_t)query[qlen - 1 - i] & 0x0f];
+			a[i + 1] = conv[(uint8_t)query[qlen - 1 - i] & 0x1f];
 		}
 		for(size_t i = qlen; i < dz_roundup(qlen + 1, L); i++) {
 			a[i + 1] = 0;
