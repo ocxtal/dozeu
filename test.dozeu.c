@@ -486,6 +486,115 @@ static void test_extend_long(void) {
 	free(seq);
 }
 
+#ifndef DZ_PROTEIN
+/* N scores zero against any base */
+static void test_extend_n(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTNCGTAC", "\x0\x1\x2\x3\x4\x1\x2\x3\x0\x1", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", ""), 10, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 18);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 18);
+	assert(aln->ref_length == 10 && aln->query_length == 10 && aln->path_length == 10);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x01\x02\x02\x02\x02\x02") == 0);
+	assert(aln->match_count == 9 && aln->mismatch_count == 1 && aln->ins_count == 0 && aln->del_count == 0);
+
+#ifdef DZ_NUCL_ASCII
+	/* N on the reference side */
+	q = dz_pack_query(dz, "ACGTACGTAC",
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		10);
+	forefront = dz_extend(dz, q, &aln_init.root, 1, "ACGTNCGTAC", 10, 2, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 18);
+#endif
+
+	dz_destroy(dz);
+}
+
+/* the cells past the query end are never a part of the alignment, even with positive scores at matrix[2] and matrix[3] */
+static void test_extend_query_tail(void) {
+	static int8_t const score_matrix[16] = {
+		2, -3, 1, 1, -3, 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2
+	};
+	struct dz_s *dz = dz_init(score_matrix, 5, 1);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGT", "\x0\x1\x2\x3", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		4);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTGG", "\x0\x1\x2\x3\x2\x2", ""), 6, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 8);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 8);
+	assert(aln->ref_length == 4 && aln->query_length == 4 && aln->path_length == 4);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02") == 0);
+
+	dz_destroy(dz);
+}
+#endif
+
+/* dz_scan skips the head of the reference */
+static void test_scan(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTACGT", "\x0\x1\x2\x3\x0\x1\x2\x3", "MATLVQTG"),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		8);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefronts[2] = { NULL };
+	struct dz_alignment_s const *aln = NULL;
+
+	forefronts[0] = dz_scan(dz, q, &aln_init.root, 1,
+		dz_ut_sel("TTTTTACGTACGT", "\x3\x3\x3\x3\x3\x0\x1\x2\x3\x0\x1\x2\x3", "WWWWWMATLVQTG"), 13, 1, aln_init.xt);
+	assert(forefronts[0] != NULL && forefronts[0]->max == dz_ut_sel(16, 16, 38));
+
+	aln = dz_trace(dz, forefronts[0]);
+	assert(aln != NULL && aln->score == dz_ut_sel(16, 16, 38));
+	assert(aln->ref_length == 8 && aln->query_length == 8 && aln->path_length == 8);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+	assert(aln->span_length == 1);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0 && aln->span[1].offset == 8);
+
+	/* the alignment starts at the last base of the first node */
+	forefronts[0] = dz_scan(dz, q, &aln_init.root, 1,
+		dz_ut_sel("TTTTTA", "\x3\x3\x3\x3\x3\x0", "WWWWWM"), 6, 1, aln_init.xt);
+	forefronts[1] = dz_scan(dz, q, &forefronts[0], 1,
+		dz_ut_sel("CGTACGT", "\x1\x2\x3\x0\x1\x2\x3", "ATLVQTG"), 7, 2, aln_init.xt);
+	assert(forefronts[1] != NULL && forefronts[1]->max == dz_ut_sel(16, 16, 38));
+
+	aln = dz_trace(dz, forefronts[1]);
+	assert(aln != NULL && aln->score == dz_ut_sel(16, 16, 38));
+	assert(aln->ref_length == 8 && aln->query_length == 8 && aln->path_length == 8);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+	assert(aln->span_length == 2);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0);
+	assert(aln->span[1].id == 2 && aln->span[1].offset == 1 && aln->span[2].offset == 8);
+
+	dz_destroy(dz);
+}
+
 int main(void)
 {
 	test_malloc();
@@ -501,7 +610,12 @@ int main(void)
 	test_extend_xdrop_boundary();
 #endif
 	test_extend_long();
+#ifndef DZ_PROTEIN
+	test_extend_n();
+	test_extend_query_tail();
+#endif
 	test_trace();
 	test_trace_head_ins();
+	test_scan();
 	return(0);
 }
