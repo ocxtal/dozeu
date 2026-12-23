@@ -1070,6 +1070,17 @@ struct dz_s *dz_init_intl(
 	};
 	*/
 
+	assert(gap_open > 0 && gap_extend > 0 && del_open > 0 && del_extend > 0);
+	/* scores must fit in int8 with DZ_SCORE_OFS added */
+	#if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
+		for(size_t i = 0; i < 16; i++) { assert(score_matrix[i] >= -DZ_SCORE_OFS && score_matrix[i] < DZ_SCORE_OFS); }
+		#ifdef DZ_QUAL_ADJ
+			for(size_t i = 0; i < DZ_QUAL_MATRIX_SIZE; i++) { assert(qual_adj_score_matrix[i] >= -DZ_SCORE_OFS && qual_adj_score_matrix[i] < DZ_SCORE_OFS); }
+		#endif
+	#else
+		for(size_t i = 0; i < DZ_MAT_SIZE * DZ_MAT_SIZE; i++) { assert(score_matrix[i] >= -DZ_SCORE_OFS && score_matrix[i] < DZ_SCORE_OFS); }
+	#endif
+
 	struct dz_mem_s *mem = dz_mem_init(DZ_MEM_INIT_SIZE);
 	if(mem == NULL) {
 		debug("failed to malloc memory");
@@ -1233,6 +1244,7 @@ struct dz_alignment_init_s dz_align_init(
     /* malloc the first column */
     struct dz_swgv_s *dp = _begin_column_head(0, max_gap_vec_len, 0, &a, 0);
     
+    assert(dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX);
     int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
     // calculate the x-drop threshold for this gap length
     __m128i xtv = _mm_set1_epi16(dz_add_ofs(-xt));
@@ -1842,6 +1854,7 @@ struct dz_forefront_s const *dz_extend_intl(
 {
     
 	size_t const L = sizeof(__m128i) / sizeof(uint16_t);
+	assert(xt <= INT16_MAX);
 	if(n_forefronts == 0) { return(NULL); }										/* invalid */
 	if(rlen == 0 && n_forefronts == 1) { return(forefronts[0]); }				/* no need to merge incoming vectors */
 
