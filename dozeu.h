@@ -1048,16 +1048,26 @@ void *dz_mem_stream_right_alloc(
 #define _calc_xkeep(_s, _maxv) ( \
 	_mm_cmpeq_epi16(_mm_subs_epu16(_mm_subs_epu16((_maxv), xtv), (_s)), _mm_setzero_si128()) \
 )
+#define _init_xdrop_consts() \
+	__m128i const bc0v = _mm_set1_epi16(0x0100); \
+	__m128i const onesv = _mm_set1_epi16(-1); \
+	int const xfast = (uint32_t)xt >= (uint32_t)self->giv[0] + (L - 1) * self->gev[0];	/* the cells in a vector cannot drop each other */
 #define _init_xdrop() \
 	__m128i xkeep, maxv = _mm_set1_epi16(dz_add_ofs(w.inc)); \
 	__m128i const xtv = _mm_set1_epi16(xt);
 #define _xdrop_vector(_ts) { \
-	__m128i tm = _mm_max_epu16(_ts, _mm_slli_si128(_ts, 2)); \
-	tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 4)); \
-	tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 8)); \
-	tm = _mm_max_epu16(tm, maxv); \
-	maxv = _mm_shuffle_epi8(tm, fbcv); \
-	xkeep = _calc_xkeep(_ts, tm); \
+	if(dz_likely(xfast)) { \
+		xkeep = _calc_xkeep(_ts, maxv); \
+		__m128i const tn = _mm_minpos_epu16(_mm_xor_si128(_ts, onesv)); \
+		maxv = _mm_max_epu16(maxv, _mm_xor_si128(_mm_shuffle_epi8(tn, bc0v), onesv)); \
+	} else { \
+		__m128i tm = _mm_max_epu16(_ts, _mm_slli_si128(_ts, 2)); \
+		tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 4)); \
+		tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 8)); \
+		tm = _mm_max_epu16(tm, maxv); \
+		maxv = _mm_shuffle_epi8(tm, fbcv); \
+		xkeep = _calc_xkeep(_ts, tm); \
+	} \
 	s = _mm_and_si128(_ts, xkeep); \
 }
 #define _is_dropped()				( _mm_movemask_epi8(xkeep) == 0 )
@@ -1069,6 +1079,7 @@ void *dz_mem_stream_right_alloc(
 }
 #define _column_max()				( dz_rm_ofs(_mm_extract_epi16(maxv, 0)) )
 #else
+#define _init_xdrop_consts()		;
 #define _init_xdrop() \
 	__m128i maxv = minv; \
 	__m128i const xtv = _mm_set1_epi16(dz_add_ofs(w.inc - xt));	/* next offset == current max thus X-drop threshold is always -xt */
@@ -2008,6 +2019,7 @@ struct dz_forefront_s const *dz_extend_intl(
 
 	/* the extension below the band decreases by gev per row until it falls below max - xt */
 	uint64_t const max_ext = 1 + ((uint64_t)xt + DZ_SCORE_OFS) / (L * self->gev[0]);
+	_init_xdrop_consts();
 	while(rrem != 0 && w.fr.spos < w.fr.epos) {
 		pdp = _fill_column(w, pdp, query, rt, rrem, xt, init_s, max_ext); rrem += dir;
 		debug("rrem(%" PRId64 "), [%u, %u)", rrem, w.fr.spos, w.fr.epos);
@@ -2068,6 +2080,7 @@ struct dz_forefront_s const *dz_scan(
 #undef _update_vector
 #undef _store_vector
 #undef _calc_xkeep
+#undef _init_xdrop_consts
 #undef _init_xdrop
 #undef _xdrop_vector
 #undef _is_dropped
