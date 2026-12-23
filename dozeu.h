@@ -1246,20 +1246,13 @@ struct dz_alignment_init_s dz_align_init(
     
     assert(dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX);
     int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
-    // calculate the x-drop threshold for this gap length
-    __m128i xtv = _mm_set1_epi16(dz_add_ofs(-xt));
         
     /* e, f, and s needed for _store_vector */
     __m128i const e = _mm_set1_epi16(dz_add_ofs(DZ_CELL_MIN));
-    /* until the X-drop test fails on all the cells in a vector */
+    /* the head cell of each vector is above -xt, so no vector is X-dropped */
     __m128i s = _mm_load_si128((__m128i const *)self->riv);
     for(size_t p = 0; p < max_gap_vec_len; p++) {
         __m128i const f = s;
-        if (_test_xdrop(s, xtv)) {
-            debug("p(%zu)", p);
-            w.r.epos = p;
-            break;
-        }
         _store_vector(&dp[p]);
         if (p == 0) {
             s = _mm_load_si128((__m128i const *)self->rev);
@@ -1745,7 +1738,6 @@ struct dz_query_s *dz_pack_query(
 		if(init_s != 0) { w.max = dz_max2(w.max, forefronts[i]->max); } \
 		debug("i(%zu, %p), r [%u, %u), fr [%u, %u),  inc(%d), max(%d)", i, forefronts[i], forefronts[i]->r.spos, forefronts[i]->r.epos, forefronts[i]->fr.spos, forefronts[i]->fr.epos, forefronts[i]->inc, forefronts[i]->max); \
 	} \
-	w.fr.spos = w.fr.spos > INT32_MAX ? 0 : w.fr.spos; \
 	w.fr.epos = dz_min2(w.fr.epos, query->blen);						/* make sure epos and p-iteration index is no larger than blen */ \
 	debug("start extension [%u, %u), inc(%d), max(%d), stack(%p, %p), rlen(%d)", w.fr.spos, w.fr.epos, w.inc, w.max, dz_mem(self)->stack.top, dz_mem(self)->stack.end, (int32_t)rlen); \
 	if(init_s != 0) { \
