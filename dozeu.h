@@ -1244,6 +1244,7 @@ struct dz_alignment_init_s dz_align_init(
     /* malloc the first column */
     struct dz_swgv_s *dp = _begin_column_head(0, max_gap_vec_len, 0, &a, 0);
     
+    assert(max_gap_len > 0);
     assert(dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX);
     int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
         
