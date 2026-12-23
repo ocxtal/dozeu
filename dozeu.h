@@ -1070,10 +1070,9 @@ void *dz_mem_stream_right_alloc(
 	_mm_store_si128((__m128i *)(&dz_swgv(_p)->s), s); \
 }
 #define _hmax_vector(_v) ({ \
-	__m128i _t = _mm_max_epu16(_v, _mm_srli_si128(_v, 8)); \
-	_t = _mm_max_epu16(_t, _mm_srli_si128(_t, 4)); \
-	_t = _mm_max_epu16(_t, _mm_srli_si128(_t, 2)); \
-	dz_rm_ofs(_mm_extract_epi16(_t, 0)); \
+	/* horizontal max by phminposuw on the complement */ \
+	__m128i _t = _mm_minpos_epu16(_mm_xor_si128(_v, _mm_set1_epi16(-1))); \
+	dz_rm_ofs(0xffff ^ _mm_extract_epi16(_t, 0)); \
 })
 #define _test_xdrop(_s, _xtv) ({ \
 	__m128i xtest = _mm_subs_epu16(_s, _xtv); \
