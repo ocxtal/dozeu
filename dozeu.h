@@ -920,6 +920,11 @@ void *dz_mem_stream_right_alloc(
 #define _add_bonus(_i, _v)			( (_v) )
 #endif
 
+/* pshufb clears the lanes of N (bit 7 set); put the biased zero back there */
+#define _dz_shuffle_score(_mat, _xv) ( \
+	_mm_blendv_epi8(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), _mm_set1_epi8(DZ_SCORE_OFS), (_xv)) \
+)
+
 #if defined(DZ_NUCL_ASCII)
 #ifdef DZ_QUAL_ADJ
 #define _init_rch(_query, _rt, _rrem) \
@@ -938,7 +943,7 @@ void *dz_mem_stream_right_alloc(
     if (_mm_movemask_epi8(_mm_cmpeq_epi8(qxv, _mm_alignr_epi8(qxv, qxv, 2))) == 0xffff) { \
         /* we have uniform quality values, so we can pull from just one matrix */ \
         int8_t const *qual_mat = dz_qual_matrix(self) + 32 * (*((int16_t*)&qxv)); \
-        sc = _mm_cvtepi8_epi16(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)qual_mat), sxv)); \
+        sc = _mm_cvtepi8_epi16(_dz_shuffle_score(qual_mat, sxv)); \
     }\
     else { \
         /* combine the qual and sequence indexes */\
@@ -969,7 +974,8 @@ void *dz_mem_stream_right_alloc(
                      
 #define _calc_score_profile(_i) ({ \
 	__m128i qv = _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]); \
-	__m128i sc = _mm_cvtepi8_epi16(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)self->matrix), _mm_or_si128(rv, qv))); \
+	__m128i const xv = _mm_or_si128(rv, qv); \
+	__m128i sc = _mm_cvtepi8_epi16(_dz_shuffle_score(self->matrix, xv)); \
     print_vector(sc); \
      /* print_vector(_mm_cvtepi8_epi16(rv)); print_vector(_mm_cvtepi8_epi16(qv)); */ \
 	sc; \
@@ -985,7 +991,8 @@ void *dz_mem_stream_right_alloc(
 
 #define _calc_score_profile(_i) ({ \
 	__m128i qv = _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]); \
-	__m128i sc = _mm_cvtepi8_epi16(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)self->matrix), _mm_or_si128(rv, qv))); \
+	__m128i const xv = _mm_or_si128(rv, qv); \
+	__m128i sc = _mm_cvtepi8_epi16(_dz_shuffle_score(self->matrix, xv)); \
 	sc; \
 })
 #else /* DZ_PROTEIN */
@@ -1082,7 +1089,6 @@ struct dz_s *dz_init_intl(
     size_t cap_size = _calc_next_size(0, 0, 0);
     dz_mem_stream_reserve(mem, self_and_matrix_size + cap_size);
 
-    // TODO: what is the point of the latter 16 bytes all being zero?
 	#if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
         /* allocate with or without space afterwards for the quality adjusted matrices */
         struct dz_s *self = (struct dz_s *)dz_mem_stream_alloc(mem, self_and_matrix_size);
@@ -1091,14 +1097,14 @@ struct dz_s *dz_init_intl(
 		__m128i const tmat = _mm_loadu_si128((__m128i const *)score_matrix);
 		__m128i const ofs = _mm_set1_epi8(DZ_SCORE_OFS);
 		_mm_store_si128((__m128i *)&self->matrix[0], _mm_add_epi8(tmat, ofs));
-		_mm_store_si128((__m128i *)&self->matrix[16], _mm_setzero_si128());
+		_mm_store_si128((__m128i *)&self->matrix[16], ofs);		/* (x, N) and (N, x) */
     
         #ifdef DZ_QUAL_ADJ
             /* load the quality adjusted matrices immediately after the dz_s */
             __m128i *qual_adj_mats = (__m128i *) (self + 1);
             for(uint64_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
                 _mm_store_si128(qual_adj_mats + (i * 2), _mm_add_epi8(_mm_loadu_si128(((__m128i const *)qual_adj_score_matrix) + i), ofs));
-                _mm_store_si128(qual_adj_mats + (i * 2 + 1), _mm_setzero_si128());
+                _mm_store_si128(qual_adj_mats + (i * 2 + 1), ofs);
             }
         #endif
 	#else
