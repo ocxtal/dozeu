@@ -186,6 +186,7 @@ enum dz_alphabet {
 #define DZ_CELL_MARGINED_MIN		( DZ_CELL_MIN + DZ_CELL_MARGIN )
 #define DZ_CELL_MARGINED_MAX		( DZ_CELL_MAX - DZ_CELL_MARGIN )
 #define DZ_CELL_REBASE_MAX			( DZ_CELL_MAX - 2 * INT8_MAX )	/* rebased beyond this; a column adds at most the score and the bonus */
+dz_static_assert(dz_add_ofs(DZ_CELL_MIN) == 0);		/* the vector shifts fill in the minimum */
 
 #define DZ_SCORE_OFS				( 64 )
                      
@@ -1054,10 +1055,14 @@ void *dz_mem_stream_right_alloc(
 	/* print_vector(_mm_alignr_epi8(s, ps, 14)); print_vector(sc); */ \
 	__m128i ts = _mm_max_epu16(te, _mm_subs_epu16(_mm_adds_epu16(sc, _mm_alignr_epi8(s, ps, 14)), ofs)); \
     ps = s; \
-    __m128i tf = _mm_subs_epu16(_mm_max_epu16(_mm_subs_epu16(_mm_alignr_epi8(ts, pts, 14), giv), _mm_alignr_epi8(minv, f, 14)), gev1); \
-	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_alignr_epi8(tf, minv, 14), gev1)); \
-	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_alignr_epi8(tf, minv, 12), gev2)); \
-	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_alignr_epi8(tf, minv, 8), gev4)); \
+	/* vertical gap within this vector */ \
+	__m128i tf = _mm_subs_epu16(_mm_subs_epu16(_mm_slli_si128(ts, 2), giv), gev1); \
+	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 2), gev1)); \
+	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 4), gev2)); \
+	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 8), gev4)); \
+	/* then the gap from the vector above, which keeps the loop-carried dependency short */ \
+	__m128i const tc = _mm_max_epu16(_mm_subs_epu16(_mm_shuffle_epi8(pts, fbcv), giv), _mm_shuffle_epi8(f, fbcv)); \
+	tf = _mm_max_epu16(tf, _mm_subs_epu16(tc, gevr)); \
 	ts = _mm_max_epu16(ts, tf); print_vector(ts); \
 	maxv = _mm_max_epu16(maxv, ts); \
 	/* print_vector(te); print_vector(_add_bonus(_p, ts)); print_vector(tf); print_vector(maxv);*/ \
@@ -1911,6 +1916,8 @@ struct dz_forefront_s const *dz_extend_intl(
 	__m128i const gev2 = _mm_add_epi16(gev1, gev1);
 	__m128i const gev4 = _mm_slli_epi16(gev1, 2);
 	__m128i const gev8 = _mm_slli_epi16(gev1, 3);
+	__m128i const gevr = _mm_mullo_epi16(_mm_setr_epi16(1, 2, 3, 4, 5, 6, 7, 8), gev1);	/* gap extension by 1, 2, ..., L cells */
+	__m128i const fbcv = _mm_set1_epi16(0x0f0e);											/* shuffle index to broadcast the last cell */
 	__m128i const div = _mm_load_si128((__m128i const *)self->div);
 	__m128i const dev = _mm_load_si128((__m128i const *)self->dev);
 
