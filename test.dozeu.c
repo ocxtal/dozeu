@@ -577,6 +577,37 @@ static void test_extend_long_ins(void) {
 
 	dz_destroy(dz);
 }
+
+/* 21 with the X-drop on each cell, 18 on each vector */
+static void test_extend_xdrop_cell(void) {
+	static int8_t const score_matrix[16] = {
+		4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4
+	};
+#ifdef DZ_EXACT_BLAST
+	int32_t const score = 21, ref_length = 11, query_length = 10;
+#else
+	int32_t const score = 18, ref_length = 7, query_length = 7;
+#endif
+	struct dz_s *dz = dz_init(score_matrix, 8, 1);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("CTGATAAGAG", "\x1\x3\x2\x0\x3\x0\x0\x2\x0\x2", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 1);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("CTGTTCATGAGAG", "\x1\x3\x2\x3\x3\x1\x0\x3\x2\x0\x2\x0\x2", ""), 13, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == score);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == score);
+	assert(aln->ref_length == ref_length && aln->query_length == query_length);
+
+	dz_destroy(dz);
+}
 #endif
 
 /* the root is longer than the query; merging it must not write past the column at the end of the arena block */
@@ -692,6 +723,7 @@ int main(void)
 	test_extend_n();
 	test_extend_query_tail();
 	test_extend_long_ins();
+	test_extend_xdrop_cell();
 #endif
 #ifdef DZ_PROTEIN
 	test_extend_reverse_query();
