@@ -1056,7 +1056,7 @@ void *dz_mem_stream_right_alloc(
 	__m128i ts = _mm_max_epu16(te, _mm_subs_epu16(_mm_adds_epu16(sc, _mm_alignr_epi8(s, ps, 14)), ofs)); \
     ps = s; \
 	/* vertical gap within this vector */ \
-	__m128i tf = _mm_subs_epu16(_mm_subs_epu16(_mm_slli_si128(ts, 2), giv), gev1); \
+	__m128i tf = _mm_subs_epu16(_mm_slli_si128(ts, 2), giev1); \
 	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 2), gev1)); \
 	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 4), gev2)); \
 	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 8), gev4)); \
@@ -1916,6 +1916,7 @@ struct dz_forefront_s const *dz_extend_intl(
 	__m128i const gev2 = _mm_add_epi16(gev1, gev1);
 	__m128i const gev4 = _mm_slli_epi16(gev1, 2);
 	__m128i const gev8 = _mm_slli_epi16(gev1, 3);
+	__m128i const giev1 = _mm_adds_epu16(giv, gev1);											/* gap open and the first extension */
 	__m128i const gevr = _mm_mullo_epi16(_mm_setr_epi16(1, 2, 3, 4, 5, 6, 7, 8), gev1);	/* gap extension by 1, 2, ..., L cells */
 	__m128i const fbcv = _mm_set1_epi16(0x0f0e);											/* shuffle index to broadcast the last cell */
 	__m128i const div = _mm_load_si128((__m128i const *)self->div);
