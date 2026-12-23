@@ -1593,10 +1593,10 @@ struct dz_query_s *dz_pack_query_forward(
 	for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
 		size_t const clen = dz_roundup(qlen + 1, L);
 		int8_t *a = (int8_t *)&q->arr[j * clen];
-		a[0] = 0;
+		a[0] = DZ_SCORE_OFS;		/* row 0; zero score, used by dz_scan */
 
 		int8_t const *conv = &self->protein_matrix[j * DZ_MAT_SIZE];
-		__m128i pv = _mm_setzero_si128();
+		__m128i pv = _mm_set1_epi8(DZ_SCORE_OFS);
 		__m128i const fv = _mm_set1_epi8(0x0f);													/* conversion mask */
 		__m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);							/* conversion table */
 		__m128i const hcv = _mm_loadu_si128((__m128i const *)&conv[16]);						/* conversion table */
@@ -1645,13 +1645,13 @@ struct dz_query_s *dz_pack_query_reverse(
 	for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
 		size_t const clen = dz_roundup(qlen + 1, L);
 		int8_t *a = (int8_t *)&q->arr[j * clen];
-		a[0] = 0;
+		a[0] = DZ_SCORE_OFS;		/* row 0; zero score, used by dz_scan */
 
 		static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
 			15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
 		};
 		int8_t const *conv = &self->protein_matrix[j * DZ_MAT_SIZE];
-		__m128i pv = _mm_setzero_si128();
+		__m128i pv = _mm_set1_epi8(DZ_SCORE_OFS);
 		__m128i const fv = _mm_set1_epi8(0x0f);
 		__m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);							/* conversion table */
 		__m128i const hcv = _mm_loadu_si128((__m128i const *)&conv[16]);						/* conversion table */
@@ -2027,6 +2027,7 @@ uint64_t dz_calc_max_pos(struct dz_forefront_s const *forefront)
 #define _idx_asc(_i)				( -((int64_t)n_forefronts) + (_i) )
 #define _idx_dsc(_i)				( -1LL - (_i) )
 #define _load_prev_cap(_l, _score, _idx) ({ \
+	span_head = span; \
 	while(1) { \
 		cap = pcap; pcap = _unwind_cap(cap); \
 		debug("idx(%lu), cap(%p), pcap(%p), [%u, %u)", idx, cap, pcap, pcap->r.spos, pcap->r.epos); \
@@ -2139,17 +2140,21 @@ struct dz_alignment_s *dz_trace(
 		} \
 	}
 
+	struct dz_path_span_s *span_head = span;		/* span before the last _load_prev_cap */
 	uint32_t rch = _load_prev_cap(s, score, _idx_asc);
 	while(1) {
         _match(_idx_asc);
         _ins(_idx_asc);
         _del(_idx_asc);
+		/* dz_scan alignment starting at the top cell of this column; this column is not a part of the alignment */
+		if(idx == 0) { ref_length--; span = span_head; goto _trace_head; }
         dz_trap();
     }
 _trace_tail:;
 	/* the root column is a vertical gap from the origin */
 	while(idx > 0) { *--path = (DZ_CIGAR_OP>>16) & 0xff; cnt[2]++; idx--; }
 	span++;				/* adjust root span */
+_trace_head:;
 
 	/* finish alignment object */
 	uint32_t span_length = span_base - span, path_length = path_base - path;

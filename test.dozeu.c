@@ -511,6 +511,50 @@ static void test_extend_query_tail(void) {
 }
 #endif
 
+/* dz_scan skips the head of the reference */
+static void test_scan(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTACGT", "\x0\x1\x2\x3\x0\x1\x2\x3", "MATLVQTG"),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		8);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefronts[2] = { NULL };
+	struct dz_alignment_s const *aln = NULL;
+
+	forefronts[0] = dz_scan(dz, q, &aln_init.root, 1,
+		dz_ut_sel("TTTTTACGTACGT", "\x3\x3\x3\x3\x3\x0\x1\x2\x3\x0\x1\x2\x3", "WWWWWMATLVQTG"), 13, 1, aln_init.xt);
+	assert(forefronts[0] != NULL && forefronts[0]->max == dz_ut_sel(16, 16, 38));
+
+	aln = dz_trace(dz, forefronts[0]);
+	assert(aln != NULL && aln->score == dz_ut_sel(16, 16, 38));
+	assert(aln->ref_length == 8 && aln->query_length == 8 && aln->path_length == 8);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+	assert(aln->span_length == 1);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0 && aln->span[1].offset == 8);
+
+	/* the alignment starts at the last base of the first node */
+	forefronts[0] = dz_scan(dz, q, &aln_init.root, 1,
+		dz_ut_sel("TTTTTA", "\x3\x3\x3\x3\x3\x0", "WWWWWM"), 6, 1, aln_init.xt);
+	forefronts[1] = dz_scan(dz, q, &forefronts[0], 1,
+		dz_ut_sel("CGTACGT", "\x1\x2\x3\x0\x1\x2\x3", "ATLVQTG"), 7, 2, aln_init.xt);
+	assert(forefronts[1] != NULL && forefronts[1]->max == dz_ut_sel(16, 16, 38));
+
+	aln = dz_trace(dz, forefronts[1]);
+	assert(aln != NULL && aln->score == dz_ut_sel(16, 16, 38));
+	assert(aln->ref_length == 8 && aln->query_length == 8 && aln->path_length == 8);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+	assert(aln->span_length == 2);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0);
+	assert(aln->span[1].id == 2 && aln->span[1].offset == 1 && aln->span[2].offset == 8);
+
+	dz_destroy(dz);
+}
+
 int main(void)
 {
 	test_malloc();
@@ -531,5 +575,6 @@ int main(void)
 #endif
 	test_trace();
 	test_trace_head_ins();
+	test_scan();
 	return(0);
 }
