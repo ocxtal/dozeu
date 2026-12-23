@@ -756,7 +756,7 @@ void *dz_mem_stream_right_alloc(
  */
 
 #define _calc_max_slice_size(_sp, _ep) ({ \
-    size_t max_slice_size = (2 * ((_ep) - (_sp)) * sizeof(struct dz_swgv_s)); \
+    size_t max_slice_size = (((_ep) - (_sp)) * sizeof(struct dz_swgv_s)); \
     debug("sp(%zu), ep(%zu), max_slice_size(%zu)", (size_t) (_sp), (size_t) (_ep), max_slice_size); \
     max_slice_size; \
 })
@@ -838,15 +838,15 @@ void *dz_mem_stream_right_alloc(
  * can be begun, and the last column must be passed to _end_matrix() before the
  * arena can be used again.
  */
-#define _begin_column(_w, _pdp, _rch, _rlen, _adj) ({ \
+#define _begin_column(_w, _pdp, _rch, _rlen, _adj, _ext) ({ \
     debug("Beginning column"); \
 	/* push cap info */ \
 	struct dz_cap_s *cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
 	dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_cap_s)); \
 	cap->rch = (_rch);							/* record rch for the next column */ \
 	cap->rrem = (_rlen);						/* record rlen for use in traceback */ \
-	/* calculate size of next column if it is here */ \
-	size_t next_req_here = _calc_next_size((_w).fr.spos, (_w).fr.epos, 0); \
+	/* calculate size of next column if it is here, plus _ext vectors below the band */ \
+	size_t next_req_here = _calc_next_size((_w).fr.spos, (_w).fr.epos + (_ext), 0); \
 	/* the current block usually has room for the next column; extend the reservation in place */ \
 	if(dz_likely(dz_mem_stack_rem(dz_mem(self)) >= next_req_here)) { dz_mem(self)->stack.reservation_remaining = next_req_here; } \
 	if(dz_unlikely(dz_mem_stream_remaining(dz_mem(self)) < next_req_here || (_adj) != 0)) { \
@@ -855,7 +855,7 @@ void *dz_mem_stream_right_alloc(
 		 * to the previous column's cap as if it were a forefront, followed by a copy of the previous column shifted by _adj. \
 		 */ \
 		debug("create internal bridge, adj(%d)", (int)(_adj)); \
-		size_t next_req_split = _calc_next_size((_w).fr.spos, (_w).fr.epos, 1) + _calc_next_size((_w).fr.spos, (_w).fr.epos, 0); \
+		size_t next_req_split = _calc_next_size((_w).fr.spos, (_w).fr.epos, 1) + next_req_here; \
 		dz_mem_stream_reserve(dz_mem(self), next_req_split); \
 		struct dz_cap_s *bcap = cap; \
 		_init_cap(0, _rch, &bcap, 1); \
@@ -877,7 +877,7 @@ void *dz_mem_stream_right_alloc(
 	} \
 	debug("create column(%p), [%u, %u), span(%u), rrem(%" PRId64 "), max(%d), inc(%d)", cap, (_w).fr.spos, (_w).fr.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, (_w).inc); \
 	/* start array slice allocation */ \
-	struct dz_swgv_s *slice_data = dz_swgv(dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size((_w).fr.spos, (_w).fr.epos))); \
+	struct dz_swgv_s *slice_data = dz_swgv(dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size((_w).fr.spos, (_w).fr.epos + (_ext)))); \
 	/* return array pointer */ \
 	slice_data - (_w).fr.spos; \
 })
@@ -1808,12 +1808,12 @@ struct dz_query_s *dz_pack_query(
 	_end_column(cdp, w.fr.spos, w.fr.epos, w.fr); \
 	cdp; \
 })
-#define _fill_column(w, pdp, query, rt, rrem, xt, init_s) ({ \
+#define _fill_column(w, pdp, query, rt, rrem, xt, init_s, max_ext) ({ \
 	/* load the base */ \
 	_init_rch(query, rt, rrem); \
 	/* rebase the scores before they overflow; not for dz_scan whose head score is absolute */ \
 	int32_t const adj = (init_s != 0 && w.inc > DZ_CELL_REBASE_MAX) ? w.inc : 0; \
-	struct dz_swgv_s *cdp = _begin_column(w, pdp, rch, rrem, adj); \
+	struct dz_swgv_s *cdp = _begin_column(w, pdp, rch, rrem, adj, dz_min2(max_ext, query->blen - w.fr.epos)); \
 	w.max += adj; w.inc -= adj; \
 	/* init vectors */ \
 	__m128i f = minv, ps = _mm_set1_epi16(dz_add_ofs(init_s)), maxv = minv, pts = minv; \
@@ -1924,8 +1924,10 @@ struct dz_forefront_s const *dz_extend_intl(
 	int64_t rrem = rlen, dir = rlen < 0 ? 1 : -1;
 	uint8_t const *rt = (uint8_t const *)&ref[rrem - (rlen < 0)];
 
+	/* the extension below the band decreases by gev per row until it falls below max - xt */
+	uint64_t const max_ext = 1 + ((uint64_t)xt + DZ_SCORE_OFS) / (L * self->gev[0]);
 	while(rrem != 0 && w.fr.spos < w.fr.epos) {
-		pdp = _fill_column(w, pdp, query, rt, rrem, xt, init_s); rrem += dir;
+		pdp = _fill_column(w, pdp, query, rt, rrem, xt, init_s, max_ext); rrem += dir;
 		debug("rrem(%" PRId64 "), [%u, %u)", rrem, w.fr.spos, w.fr.epos);
 	}
 	return(_end_matrix(pdp, &w, rrem));					/* update max vector (pdp always points at the last vector) */
