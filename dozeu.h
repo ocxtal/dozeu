@@ -840,6 +840,8 @@ void *dz_mem_stream_right_alloc(
 	cap->rrem = (_rlen);						/* record rlen for use in traceback */ \
 	/* calculate size of next column if it is here */ \
 	size_t next_req_here = _calc_next_size((_w).fr.spos, (_w).fr.epos, 0); \
+	/* the current block usually has room for the next column; extend the reservation in place */ \
+	if(dz_likely(dz_mem_stack_rem(dz_mem(self)) >= next_req_here)) { dz_mem(self)->stack.reservation_remaining = next_req_here; } \
 	if(dz_unlikely(dz_mem_stream_remaining(dz_mem(self)) < next_req_here || (_adj) != 0)) { \
 		/* \
 		 * Next column will not fit here, or the scores are rebased by _adj. Create an internal bridge: a head pointing \
