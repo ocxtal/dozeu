@@ -84,9 +84,9 @@ enum dz_alphabet {
 	rA = 0x00, rC = 0x01, rG = 0x02, rT = 0x03, rU = 0x03,
 	qA = 0x00, qC = 0x04, qG = 0x08, qT = 0x0c, qU = 0x0c,
 	#ifdef DZ_N_AS_UNMATCHING_BASE
-		rN = 0x04, qN = 0x02, qS = 0x02
+		rN = 0x04, qN = 0x02, qS = 0xa0
 	#else
-		rN = 0x90, qN = 0x90, qS = 0x02		/* pshufb instruction clears the column when the 7-th bit of the index is set */
+		rN = 0x90, qN = 0x90, qS = 0xa0		/* pshufb instruction clears the column when the 7-th bit of the index is set */
 	#endif
 };
 #ifdef DZ_FULL_LENGTH_BONUS
@@ -920,9 +920,13 @@ void *dz_mem_stream_right_alloc(
 #define _add_bonus(_i, _v)			( (_v) )
 #endif
 
-/* pshufb clears the lanes of N (bit 7 set); put the biased zero back there */
+/*
+ * pshufb clears the lanes of N and the padding past the query end (bit 7 set); put the biased zero back
+ * on N (bit 4), leaving the padding (bit 5) at the minimum score
+ */
 #define _dz_shuffle_score(_mat, _xv) ( \
-	_mm_blendv_epi8(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), _mm_set1_epi8(DZ_SCORE_OFS), (_xv)) \
+	_mm_blendv_epi8(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), _mm_set1_epi8(DZ_SCORE_OFS), \
+		_mm_andnot_si128(_mm_slli_epi16((_xv), 2), _mm_slli_epi16((_xv), 3))) \
 )
 
 #if defined(DZ_NUCL_ASCII)
@@ -960,6 +964,9 @@ void *dz_mem_stream_right_alloc(
                             qual_mat[_mm_extract_epi16(xv, 5)], \
                             qual_mat[_mm_extract_epi16(xv, 6)], \
                             qual_mat[_mm_extract_epi16(xv, 7)]);\
+        /* clear the padding */ \
+        __m128i const pv = _mm_cvtepi8_epi16(_mm_cmpeq_epi8(_mm_and_si128(sxv, _mm_set1_epi8(0x20)), _mm_set1_epi8(0x20))); \
+        sc = _mm_andnot_si128(pv, sc); \
     } \
     print_vector(sc)\
     sc; \

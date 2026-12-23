@@ -483,6 +483,32 @@ static void test_extend_n(void) {
 	dz_destroy(dz);
 }
 
+/* the cells past the query end are never a part of the alignment, even with positive scores at matrix[2] and matrix[3] */
+static void test_extend_query_tail(void) {
+	static int8_t const score_matrix[16] = {
+		2, -3, 1, 1, -3, 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2
+	};
+	struct dz_s *dz = dz_init(score_matrix, 5, 1);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGT", "\x0\x1\x2\x3", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		4);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTGG", "\x0\x1\x2\x3\x2\x2", ""), 6, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 8);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 8);
+	assert(aln->ref_length == 4 && aln->query_length == 4 && aln->path_length == 4);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02") == 0);
+
+	dz_destroy(dz);
+}
 #endif
 
 int main(void)
@@ -501,6 +527,7 @@ int main(void)
 #endif
 #ifndef DZ_PROTEIN
 	test_extend_n();
+	test_extend_query_tail();
 #endif
 	test_trace();
 	test_trace_head_ins();
