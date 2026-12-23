@@ -549,6 +549,34 @@ static void test_extend_query_tail(void) {
 
 	dz_destroy(dz);
 }
+
+/* the extension below a narrow band outgrows the band */
+static void test_extend_long_ins(void) {
+	static int8_t const score_matrix[16] = {
+		1, -1, -1, -1, -1, 1, -1, -1, -1, -1, 1, -1, -1, -1, -1, 1
+	};
+	struct dz_s *dz = dz_asym_init(score_matrix, 8, 1, 6, 2);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("GCGATCCAGAGTCAGTAGAGCCGCGTGAAGCGTTTATCT",
+			"\x2\x1\x2\x0\x3\x1\x1\x0\x2\x0\x2\x3\x1\x0\x2\x3\x0\x2\x0\x2\x1\x1\x2\x1\x2\x3\x2\x0\x0\x2\x1\x2\x3\x3\x3\x0\x3\x1\x3", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		39);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 4);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("GCGATCCGACAGTCAGAGAGCCGCGTGAAGCGTTTATCT",
+			"\x2\x1\x2\x0\x3\x1\x1\x2\x0\x1\x0\x2\x3\x1\x0\x2\x0\x2\x0\x2\x1\x1\x2\x1\x2\x3\x2\x0\x0\x2\x1\x2\x3\x3\x3\x0\x3\x1\x3", ""), 39, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 21);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 21);
+	assert(aln->ref_length == 39 && aln->query_length == 39);
+
+	dz_destroy(dz);
+}
 #endif
 
 /* the root is longer than the query; merging it must not write past the column at the end of the arena block */
@@ -663,6 +691,7 @@ int main(void)
 #ifndef DZ_PROTEIN
 	test_extend_n();
 	test_extend_query_tail();
+	test_extend_long_ins();
 #endif
 #ifdef DZ_PROTEIN
 	test_extend_reverse_query();
