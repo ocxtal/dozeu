@@ -1,6 +1,7 @@
 #undef NDEBUG		/* always enable assert() in tests */
 #include <assert.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DZ_FULL_LENGTH_BONUS
@@ -446,6 +447,45 @@ static void test_trace_head_ins(void) {
 	dz_destroy(dz);
 }
 
+/* the scores exceed the 16-bit cell range within a node */
+static void test_extend_long(void) {
+	size_t const len = 20000;
+	char *seq = (char *)malloc(len);
+	int32_t expected = 0;
+	uint32_t x = 1;
+	for(size_t i = 0; i < len; i++) {
+		x = x * 1103515245 + 12345;
+		uint32_t const c = (x >> 16) % dz_ut_sel(4, 4, 20);
+		seq[i] = dz_ut_sel("ACGT"[c], (char)c, "ACDEFGHIKLMNPQRSTVWY"[c]);
+#ifdef DZ_PROTEIN
+		expected += dz_unittest_score_matrix[(seq[i] & 0x1f) * DZ_MAT_SIZE + (seq[i] & 0x1f)];
+#else
+		expected += 2;
+#endif
+	}
+
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+	struct dz_query_s const *q = dz_pack_query(dz, seq,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		len);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, seq, len, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == expected);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == expected);
+	assert(aln->ref_length == len && aln->query_length == len && aln->path_length == len);
+	assert(aln->match_count == len && aln->mismatch_count == 0 && aln->ins_count == 0 && aln->del_count == 0);
+	assert(aln->span_length == 1);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0 && aln->span[1].offset == len);
+
+	dz_destroy(dz);
+	free(seq);
+}
+
 #ifndef DZ_PROTEIN
 /* N scores zero against any base */
 static void test_extend_n(void) {
@@ -569,6 +609,7 @@ int main(void)
 #ifndef DZ_PROTEIN
 	test_extend_xdrop_boundary();
 #endif
+	test_extend_long();
 #ifndef DZ_PROTEIN
 	test_extend_n();
 	test_extend_query_tail();

@@ -185,6 +185,7 @@ enum dz_alphabet {
 #define DZ_CELL_MARGIN				( 32 )
 #define DZ_CELL_MARGINED_MIN		( DZ_CELL_MIN + DZ_CELL_MARGIN )
 #define DZ_CELL_MARGINED_MAX		( DZ_CELL_MAX - DZ_CELL_MARGIN )
+#define DZ_CELL_REBASE_MAX			( DZ_CELL_MAX - 2 * INT8_MAX )	/* rebased beyond this; a column adds at most the score and the bonus */
 
 #define DZ_SCORE_OFS				( 64 )
                      
@@ -837,7 +838,7 @@ void *dz_mem_stream_right_alloc(
  * can be begun, and the last column must be passed to _end_matrix() before the
  * arena can be used again.
  */
-#define _begin_column(_w, _rch, _rlen) ({ \
+#define _begin_column(_w, _pdp, _rch, _rlen, _adj) ({ \
     debug("Beginning column"); \
 	/* push cap info */ \
 	struct dz_cap_s *cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
@@ -846,13 +847,33 @@ void *dz_mem_stream_right_alloc(
 	cap->rrem = (_rlen);						/* record rlen for use in traceback */ \
 	/* calculate size of next column if it is here */ \
 	size_t next_req_here = _calc_next_size((_w).fr.spos, (_w).fr.epos, 0); \
-	if(dz_likely(dz_mem_stream_remaining(dz_mem(self)) < next_req_here)) { \
-		/* Next column will not fit here. */ \
-		debug("create internal bridge"); \
-		size_t next_req_split = _calc_next_size((_w).fr.spos, (_w).fr.epos, 1); \
-        /* We start a new head column with the previous column's cap pointed to as if it were a forefront. */ \
+	/* the current block usually has room for the next column; extend the reservation in place */ \
+	if(dz_likely(dz_mem_stack_rem(dz_mem(self)) >= next_req_here)) { dz_mem(self)->stack.reservation_remaining = next_req_here; } \
+	if(dz_unlikely(dz_mem_stream_remaining(dz_mem(self)) < next_req_here || (_adj) != 0)) { \
+		/* \
+		 * Next column will not fit here, or the scores are rebased by _adj. Create an internal bridge: a head pointing \
+		 * to the previous column's cap as if it were a forefront, followed by a copy of the previous column shifted by _adj. \
+		 */ \
+		debug("create internal bridge, adj(%d)", (int)(_adj)); \
+		size_t next_req_split = _calc_next_size((_w).fr.spos, (_w).fr.epos, 1) + _calc_next_size((_w).fr.spos, (_w).fr.epos, 0); \
 		dz_mem_stream_reserve(dz_mem(self), next_req_split); \
-		cap = _init_cap(0, _rch, &cap, 1); \
+		struct dz_cap_s *bcap = cap; \
+		_init_cap(0, _rch, &bcap, 1); \
+		struct dz_swgv_s *ccp = dz_swgv(dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size((_w).fr.spos, (_w).fr.epos))) - (_w).fr.spos; \
+		__m128i const adjv = _mm_set1_epi16(_adj); \
+		for(uint64_t p = (_w).fr.spos; p < (_w).fr.epos; p++) { \
+			__m128i const e = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].e), adjv); \
+			__m128i const f = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].f), adjv); \
+			__m128i const s = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].s), adjv); \
+			_store_vector(&ccp[p]); \
+		} \
+		_end_column(ccp, (_w).fr.spos, (_w).fr.epos, (_w).fr); \
+		cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
+		dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_cap_s)); \
+		cap->rch = (_rch); \
+		cap->rrem = (_rlen); \
+		if((_w).mcap == bcap) { (_w).mcap = cap; }	/* the copy holds the max in the shifted base */ \
+		(_pdp) = ccp; \
 	} \
 	debug("create column(%p), [%u, %u), span(%u), rrem(%" PRId64 "), max(%d), inc(%d)", cap, (_w).fr.spos, (_w).fr.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, (_w).inc); \
 	/* start array slice allocation */ \
@@ -1790,7 +1811,10 @@ struct dz_query_s *dz_pack_query(
 #define _fill_column(w, pdp, query, rt, rrem, xt, init_s) ({ \
 	/* load the base */ \
 	_init_rch(query, rt, rrem); \
-	struct dz_swgv_s *cdp = _begin_column(w, rch, rrem); \
+	/* rebase the scores before they overflow; not for dz_scan whose head score is absolute */ \
+	int32_t const adj = (init_s != 0 && w.inc > DZ_CELL_REBASE_MAX) ? w.inc : 0; \
+	struct dz_swgv_s *cdp = _begin_column(w, pdp, rch, rrem, adj); \
+	w.max += adj; w.inc -= adj; \
 	/* init vectors */ \
 	__m128i f = minv, ps = _mm_set1_epi16(dz_add_ofs(init_s)), maxv = minv, pts = minv; \
 	__m128i const xtv = _mm_set1_epi16(dz_add_ofs(w.inc - xt));	/* next offset == current max thus X-drop threshold is always -xt */ \
@@ -1838,7 +1862,6 @@ struct dz_query_s *dz_pack_query(
 	struct dz_cap_s *cap = _end_column(cdp, w.r.spos, w.r.epos, w.fr); \
 	int32_t inc = _hmax_vector(maxv); \
 	if(dz_cmp_max(inc, w.inc)) { w.inc = inc; w.mcap = cap; }/* update max; the actual score (absolute score accumulated from the origin) is expressed as max + inc; 2 x cmov */ \
-	/* FIXME: rescue overflow */ \
 	/* debug("update inc(%u), max(%u, %u, %p), cap(%p)", w.inc, w.max, w.max + w.inc, w.mcap, cap); */ \
 	cdp; \
 })
@@ -2053,7 +2076,8 @@ uint64_t dz_calc_max_pos(struct dz_forefront_s const *forefront)
 		if(pcap->rrem == 0) { debug("reached root"); goto _trace_tail; } \
 		/* just load pcap if internal bridge */ \
 		struct dz_forefront_s const **forefront_arr = (struct dz_forefront_s const **)pcap; \
-		if(pcap->rch != 0xff) { debug("internal bridge, pcap(%p)", dz_ccap(forefront_arr[-1])); pcap = dz_ccap(forefront_arr[-1]); break; } \
+		/* internal bridge; skip the copy of the previous column, reloading the score in the base of the previous column */ \
+		if(pcap->rch != 0xff) { debug("internal bridge, pcap(%p)", dz_ccap(forefront_arr[-1])); pcap = dz_ccap(forefront_arr[-1]); _score = _s(_l, pcap, idx); continue; } \
 		/* merging vector; load contents to find an edge */ \
 		uint16_t prev_score = _s(_l, cap, idx) + pcap->r.spos;		/* adj */ \
 		size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
