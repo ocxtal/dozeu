@@ -85,9 +85,9 @@ enum dz_alphabet {
 	rA = 0x00, rC = 0x01, rG = 0x02, rT = 0x03, rU = 0x03,
 	qA = 0x00, qC = 0x04, qG = 0x08, qT = 0x0c, qU = 0x0c,
 	#ifdef DZ_N_AS_UNMATCHING_BASE
-		rN = 0x04, qN = 0x02, qS = 0x02
+		rN = 0x04, qN = 0x02, qS = 0xa0
 	#else
-		rN = 0x90, qN = 0x90, qS = 0x02		/* pshufb instruction clears the column when the 7-th bit of the index is set */
+		rN = 0x90, qN = 0x90, qS = 0xa0		/* pshufb instruction clears the column when the 7-th bit of the index is set */
 	#endif
 };
 #ifdef DZ_FULL_LENGTH_BONUS
@@ -927,6 +927,15 @@ void *dz_mem_stream_right_alloc(
 #define _add_bonus(_i, _v)			( (_v) )
 #endif
 
+/*
+ * pshufb clears the lanes of N and the padding past the query end (bit 7 set); put the biased zero back
+ * on N (bit 4), leaving the padding (bit 5) at the minimum score
+ */
+#define _dz_shuffle_score(_mat, _xv) ( \
+	_mm_blendv_epi8(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), _mm_set1_epi8(DZ_SCORE_OFS), \
+		_mm_andnot_si128(_mm_slli_epi16((_xv), 2), _mm_slli_epi16((_xv), 3))) \
+)
+
 #if defined(DZ_NUCL_ASCII)
 #ifdef DZ_QUAL_ADJ
 #define _init_rch(_query, _rt, _rrem) \
@@ -945,7 +954,7 @@ void *dz_mem_stream_right_alloc(
     if (_mm_movemask_epi8(_mm_cmpeq_epi8(qxv, _mm_alignr_epi8(qxv, qxv, 2))) == 0xffff) { \
         /* we have uniform quality values, so we can pull from just one matrix */ \
         int8_t const *qual_mat = dz_qual_matrix(self) + 32 * (*((int16_t*)&qxv)); \
-        sc = _mm_cvtepi8_epi16(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)qual_mat), sxv)); \
+        sc = _mm_cvtepi8_epi16(_dz_shuffle_score(qual_mat, sxv)); \
     }\
     else { \
         /* combine the qual and sequence indexes */\
@@ -962,6 +971,9 @@ void *dz_mem_stream_right_alloc(
                             qual_mat[_mm_extract_epi16(xv, 5)], \
                             qual_mat[_mm_extract_epi16(xv, 6)], \
                             qual_mat[_mm_extract_epi16(xv, 7)]);\
+        /* clear the padding */ \
+        __m128i const pv = _mm_cvtepi8_epi16(_mm_cmpeq_epi8(_mm_and_si128(sxv, _mm_set1_epi8(0x20)), _mm_set1_epi8(0x20))); \
+        sc = _mm_andnot_si128(pv, sc); \
     } \
     print_vector(sc)\
     sc; \
@@ -976,7 +988,8 @@ void *dz_mem_stream_right_alloc(
                      
 #define _calc_score_profile(_i) ({ \
 	__m128i qv = _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]); \
-	__m128i sc = _mm_cvtepi8_epi16(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)self->matrix), _mm_or_si128(rv, qv))); \
+	__m128i const xv = _mm_or_si128(rv, qv); \
+	__m128i sc = _mm_cvtepi8_epi16(_dz_shuffle_score(self->matrix, xv)); \
     print_vector(sc); \
      /* print_vector(_mm_cvtepi8_epi16(rv)); print_vector(_mm_cvtepi8_epi16(qv)); */ \
 	sc; \
@@ -992,7 +1005,8 @@ void *dz_mem_stream_right_alloc(
 
 #define _calc_score_profile(_i) ({ \
 	__m128i qv = _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]); \
-	__m128i sc = _mm_cvtepi8_epi16(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)self->matrix), _mm_or_si128(rv, qv))); \
+	__m128i const xv = _mm_or_si128(rv, qv); \
+	__m128i sc = _mm_cvtepi8_epi16(_dz_shuffle_score(self->matrix, xv)); \
 	sc; \
 })
 #else /* DZ_PROTEIN */
@@ -1089,7 +1103,6 @@ struct dz_s *dz_init_intl(
     size_t cap_size = _calc_next_size(0, 0, 0);
     dz_mem_stream_reserve(mem, self_and_matrix_size + cap_size);
 
-    // TODO: what is the point of the latter 16 bytes all being zero?
 	#if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
         /* allocate with or without space afterwards for the quality adjusted matrices */
         struct dz_s *self = (struct dz_s *)dz_mem_stream_alloc(mem, self_and_matrix_size);
@@ -1098,14 +1111,14 @@ struct dz_s *dz_init_intl(
 		__m128i const tmat = _mm_loadu_si128((__m128i const *)score_matrix);
 		__m128i const ofs = _mm_set1_epi8(DZ_SCORE_OFS);
 		_mm_store_si128((__m128i *)&self->matrix[0], _mm_add_epi8(tmat, ofs));
-		_mm_store_si128((__m128i *)&self->matrix[16], _mm_setzero_si128());
+		_mm_store_si128((__m128i *)&self->matrix[16], ofs);		/* (x, N) and (N, x) */
     
         #ifdef DZ_QUAL_ADJ
             /* load the quality adjusted matrices immediately after the dz_s */
             __m128i *qual_adj_mats = (__m128i *) (self + 1);
             for(uint64_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
                 _mm_store_si128(qual_adj_mats + (i * 2), _mm_add_epi8(_mm_loadu_si128(((__m128i const *)qual_adj_score_matrix) + i), ofs));
-                _mm_store_si128(qual_adj_mats + (i * 2 + 1), _mm_setzero_si128());
+                _mm_store_si128(qual_adj_mats + (i * 2 + 1), ofs);
             }
         #endif
 	#else
@@ -1587,10 +1600,10 @@ struct dz_query_s *dz_pack_query_forward(
 	for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
 		size_t const clen = dz_roundup(qlen + 1, L);
 		int8_t *a = (int8_t *)&q->arr[j * clen];
-		a[0] = 0;
+		a[0] = DZ_SCORE_OFS;		/* row 0; zero score, used by dz_scan */
 
 		int8_t const *conv = &self->protein_matrix[j * DZ_MAT_SIZE];
-		__m128i pv = _mm_setzero_si128();
+		__m128i pv = _mm_set1_epi8(DZ_SCORE_OFS);
 		__m128i const fv = _mm_set1_epi8(0x0f);													/* conversion mask */
 		__m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);							/* conversion table */
 		__m128i const hcv = _mm_loadu_si128((__m128i const *)&conv[16]);						/* conversion table */
@@ -1639,13 +1652,13 @@ struct dz_query_s *dz_pack_query_reverse(
 	for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
 		size_t const clen = dz_roundup(qlen + 1, L);
 		int8_t *a = (int8_t *)&q->arr[j * clen];
-		a[0] = 0;
+		a[0] = DZ_SCORE_OFS;		/* row 0; zero score, used by dz_scan */
 
 		static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
 			15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
 		};
 		int8_t const *conv = &self->protein_matrix[j * DZ_MAT_SIZE];
-		__m128i pv = _mm_setzero_si128();
+		__m128i pv = _mm_set1_epi8(DZ_SCORE_OFS);
 		__m128i const fv = _mm_set1_epi8(0x0f);
 		__m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);							/* conversion table */
 		__m128i const hcv = _mm_loadu_si128((__m128i const *)&conv[16]);						/* conversion table */
@@ -2021,6 +2034,7 @@ uint64_t dz_calc_max_pos(struct dz_forefront_s const *forefront)
 #define _idx_asc(_i)				( -((int64_t)n_forefronts) + (_i) )
 #define _idx_dsc(_i)				( -1LL - (_i) )
 #define _load_prev_cap(_l, _score, _idx) ({ \
+	span_head = span; \
 	while(1) { \
 		cap = pcap; pcap = _unwind_cap(cap); \
 		debug("idx(%" PRIu64 "), cap(%p), pcap(%p), [%u, %u)", idx, cap, pcap, pcap->r.spos, pcap->r.epos); \
@@ -2133,17 +2147,21 @@ struct dz_alignment_s *dz_trace(
 		} \
 	}
 
+	struct dz_path_span_s *span_head = span;		/* span before the last _load_prev_cap */
 	uint32_t rch = _load_prev_cap(s, score, _idx_asc);
 	while(1) {
         _match(_idx_asc);
         _ins(_idx_asc);
         _del(_idx_asc);
+		/* dz_scan alignment starting at the top cell of this column; this column is not a part of the alignment */
+		if(idx == 0) { ref_length--; span = span_head; goto _trace_head; }
         dz_trap();
     }
 _trace_tail:;
 	/* the root column is a vertical gap from the origin */
 	while(idx > 0) { *--path = (DZ_CIGAR_OP>>16) & 0xff; cnt[2]++; idx--; }
 	span++;				/* adjust root span */
+_trace_head:;
 
 	/* finish alignment object */
 	uint32_t span_length = span_base - span, path_length = path_base - path;
