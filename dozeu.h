@@ -1004,15 +1004,11 @@ void *dz_mem_stream_right_alloc(
     _init_bonus(_query); \
     uint32_t rch = conv[_rt[-_rrem] & 0x0f]; \
     /* debug("rch(%c, %u, %x)", _rt[-_rrem], rch, rch); */ \
-    uint8_t const *parr = (_query)->arr; \
-    __m128i const rv = _mm_set1_epi8(rch);
+    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch > rT ? 4 : rch))];
                      
 #define _calc_score_profile(_i) ({ \
-	__m128i qv = _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]); \
-	__m128i const xv = _mm_or_si128(rv, qv); \
-	__m128i sc = _mm_cvtepi8_epi16(_dz_shuffle_score(self->matrix, xv)); \
+	__m128i sc = _mm_cvtepi8_epi16(_mm_loadl_epi64((__m128i const *)&parr[(_i) * L])); \
     print_vector(sc); \
-     /* print_vector(_mm_cvtepi8_epi16(rv)); print_vector(_mm_cvtepi8_epi16(qv)); */ \
 	sc; \
 })
 #endif
@@ -1021,13 +1017,10 @@ void *dz_mem_stream_right_alloc(
 	_init_bonus(_query); \
 	uint32_t rch = dir < 0 ? _rt[-_rrem] : (_rt[-_rrem] ^ 0x03); \
 	/* debug("rch(%c, %u, %x)", _rt[-_rrem], rch, rch); */ \
-	uint8_t const *parr = (_query)->arr; \
-	__m128i const rv = _mm_set1_epi8(rch);
+	int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch & 0x03))];
 
 #define _calc_score_profile(_i) ({ \
-	__m128i qv = _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]); \
-	__m128i const xv = _mm_or_si128(rv, qv); \
-	__m128i sc = _mm_cvtepi8_epi16(_dz_shuffle_score(self->matrix, xv)); \
+	__m128i sc = _mm_cvtepi8_epi16(_mm_loadl_epi64((__m128i const *)&parr[(_i) * L])); \
 	sc; \
 })
 #else /* DZ_PROTEIN */
@@ -1412,6 +1405,26 @@ void dz_flush(
  */
 #if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
 
+/* score profile: a row of int8 scores per reference base, placed at arr_end */
+#ifndef DZ_PROF_ROWS
+#  ifdef DZ_NUCL_ASCII
+#    define DZ_PROF_ROWS		( 5 )		/* A, C, G, T, N */
+#  else
+#    define DZ_PROF_ROWS		( 4 )		/* A, C, G, T */
+#  endif
+#endif
+#define _build_profile(_q, _pack_size) { \
+	static uint8_t const prof_rch[8] = { rA, rC, rG, rT, rN, 0, 0, 0 }; \
+	uint8_t *prof = &(_q)->arr[(_pack_size)]; \
+	for(size_t r = 0; r < DZ_PROF_ROWS; r++) { \
+		__m128i const rv = _mm_set1_epi8(prof_rch[r]); \
+		for(size_t i = 0; i < (_pack_size); i += sizeof(__m128i)) { \
+			__m128i const qv = _mm_load_si128((__m128i const *)&(_q)->arr[i]); \
+			_mm_store_si128((__m128i *)&prof[r * (_pack_size) + i], _dz_shuffle_score(self->matrix, _mm_or_si128(rv, qv))); \
+		} \
+	} \
+}
+
 static __dz_vectorize
 #ifdef DZ_QUAL_ADJ
 struct dz_query_s *dz_qual_adj_pack_query_forward(
@@ -1434,7 +1447,7 @@ struct dz_query_s *dz_pack_query_forward(
     #ifdef DZ_QUAL_ADJ
         struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), sizeof(struct dz_query_s) + 2 * pack_size);
     #else
-        struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), sizeof(struct dz_query_s) + pack_size);
+        struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), sizeof(struct dz_query_s) + (1 + DZ_PROF_ROWS) * pack_size);
     #endif
 	*q = (struct dz_query_s){
 		.blen = (uint32_t) ((qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L)),
@@ -1509,6 +1522,9 @@ struct dz_query_s *dz_pack_query_forward(
     #endif
 
 	debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
+	#ifndef DZ_QUAL_ADJ
+		_build_profile(q, pack_size);
+	#endif
 	return(q);
 }
 static __dz_vectorize
@@ -1533,7 +1549,7 @@ struct dz_query_s *dz_pack_query_reverse(
     #ifdef DZ_QUAL_ADJ
         struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), sizeof(struct dz_query_s) + 2 * pack_size);
     #else
-        struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), sizeof(struct dz_query_s) + pack_size);
+        struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), sizeof(struct dz_query_s) + (1 + DZ_PROF_ROWS) * pack_size);
     #endif
 	*q = (struct dz_query_s){
 		.blen = (uint32_t) (qlen == 0 ? 0 : (dz_roundup(qlen + 1, L) / L)),
@@ -1599,6 +1615,9 @@ struct dz_query_s *dz_pack_query_reverse(
     #endif
 
 	debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
+	#ifndef DZ_QUAL_ADJ
+		_build_profile(q, pack_size);
+	#endif
 	return(q);
 }
 

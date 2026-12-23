@@ -77,7 +77,7 @@ Call `dz_flush` after an alignment when the context will be reused. After flushi
 
 ## Implementation
 
-The query is packed into SIMD-width blocks before alignment. For nucleotide input, the score profile is produced in the DP loop with a byte shuffle instead of loading a precalculated profile. Protein input uses a packed score profile derived from the supplied matrix.
+The query is packed into SIMD-width blocks before alignment, and a score profile with a row for each reference character is precalculated from the score matrix. Quality-adjusted scoring is the exception: it computes the scores in the DP loop from the quality-adjusted matrices.
 
 Each graph node is extended from an array of preceding forefronts. Incoming DP vectors are merged cell by cell, then extended across the node's reference sequence. A negative reference length scans the reverse complement from the supplied end pointer.
 
