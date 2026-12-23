@@ -1048,7 +1048,7 @@ struct dz_s *dz_qual_adj_init_intl(
 #else
 struct dz_s *dz_init_intl(
 #endif
-	int8_t const *score_matrix,		/* match award in positive, mismatch penalty in negative. s(A,A) at [0], s(A,C) at [1], ... s(T,T) at [15] where s(ref_base, query_base) is a score function */
+	int8_t const *score_matrix,		/* match award in positive, mismatch penalty in negative. s(A,A) at [0], s(A,C) at [1], ... s(T,T) at [15] where s(query_base, ref_base) is a score function (also for protein, s(x, y) at [x * DZ_MAT_SIZE + y]) */
 #ifdef DZ_QUAL_ADJ
     int8_t const *qual_adj_score_matrix, /* series of DZ_NUM_QUAL_SCORES adjusted score matrices for each phred base qual (no offset) */
 #endif
