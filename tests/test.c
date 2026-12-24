@@ -6,6 +6,10 @@
 
 #define DZ_FULL_LENGTH_BONUS
 #include "dozeu.h"
+#ifdef DZ_NUCL_ASCII
+#  define DZ_QUAL_ADJ
+#  include "dozeu.h"
+#endif
 
 #if defined(DZ_NUCL_ASCII)
 #  define DZ_UNITTEST_INDEX 0
@@ -733,6 +737,110 @@ static void test_extend_reverse_query(void) {
 }
 #endif
 
+#ifdef DZ_QUAL_ADJ
+static int8_t const dz_unittest_qual_matrix[DZ_QUAL_MATRIX_SIZE] = {
+	[10 * 16] = 1, -1, -1, -1, -1, 1, -1, -1, -1, -1, 1, -1, -1, -1, -1, 1,
+	[40 * 16] = 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2
+};
+
+/* each base is scored with the matrix of its quality */
+static void test_qual_adj_extend(void) {
+	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
+	assert(dz != NULL);
+
+	/* [2] matches and [4] mismatches in quality 10 */
+	uint8_t const qual[10] = { 40, 40, 10, 40, 10, 40, 40, 40, 40, 40 };
+	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, "ACGTACGTAC", qual,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, "ACGTTCGTAC", 10, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 16);
+
+	struct dz_alignment_s const *aln = dz_qual_adj_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 16);
+	assert(aln->ref_length == 10 && aln->query_length == 10);
+	assert(aln->match_count == 9 && aln->mismatch_count == 1 && aln->ins_count == 0 && aln->del_count == 0);
+
+	/* the reverse complement packed in the reverse direction, with the qualities reversed */
+	uint8_t const qual_rev[10] = { 40, 40, 40, 40, 40, 10, 40, 10, 40, 40 };
+	q = dz_qual_adj_pack_query(dz, &"GTACGTACGT"[10], &qual_rev[10],
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		-10);
+	forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, "ACGTTCGTAC", 10, 2, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 16);
+
+	/* the context is reused after the flush */
+	dz_qual_adj_flush(dz);
+	q = dz_qual_adj_pack_query(dz, "ACGTACGTAC", qual,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		10);
+	aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, "ACGTTCGTAC", 10, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 16);
+
+	dz_destroy(dz);
+}
+
+/* the insertion and the deletion are penalized separately */
+static void test_qual_adj_asym(void) {
+	struct dz_s *dz = dz_qual_adj_asym_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1, 3, 1);
+	assert(dz != NULL);
+
+	uint8_t const qual[13] = { 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40 };
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, "ACGTTGTCAAGGC", qual,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		13);
+	struct dz_forefront_s const *forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, "ACGTTGCAAGGC", 12, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 18);
+	struct dz_alignment_s const *aln = dz_qual_adj_trace(dz, forefront);
+	assert(aln != NULL && aln->ins_count == 1 && aln->del_count == 0);
+
+	q = dz_qual_adj_pack_query(dz, "ACGTTCAAGGC", qual,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		11);
+	forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, "ACGTTGCAAGGC", 12, 2, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 18);
+	aln = dz_qual_adj_trace(dz, forefront);
+	assert(aln != NULL && aln->ins_count == 0 && aln->del_count == 1);
+
+	dz_destroy(dz);
+}
+
+/* dz_qual_adj_scan skips the head of the reference */
+static void test_qual_adj_scan(void) {
+	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
+	assert(dz != NULL);
+
+	uint8_t const qual[10] = { 40, 40, 10, 40, 10, 40, 40, 40, 40, 40 };
+	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, "ACGTACGTAC", qual,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_qual_adj_scan(dz, q, &aln_init.root, 1, "TTTTTACGTTCGTAC", 15, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 16);
+
+	struct dz_alignment_s const *aln = dz_qual_adj_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 16);
+	assert(aln->ref_length == 10 && aln->query_length == 10);
+
+	dz_destroy(dz);
+}
+#endif
+
 int main(void)
 {
 	test_malloc();
@@ -764,5 +872,10 @@ int main(void)
 	test_trace();
 	test_trace_head_ins();
 	test_scan();
+#ifdef DZ_QUAL_ADJ
+	test_qual_adj_extend();
+	test_qual_adj_asym();
+	test_qual_adj_scan();
+#endif
 	return(0);
 }
