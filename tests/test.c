@@ -669,6 +669,35 @@ static void test_extend_short_query(void) {
 	dz_destroy(dz);
 }
 
+/* a long query, millions of bases or over a million residues, is packed and aligned */
+static void test_extend_long_query(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	char const *unit = dz_ut_sel("ACGT", "\x0\x1\x2\x3", "MKVL");
+	size_t const qlen = dz_ut_sel(7000000, 7000000, 1200000);
+	char *query = (char *)malloc(qlen);
+	assert(query != NULL);
+	for(size_t i = 0; i < qlen; i++) { query[i] = unit[i & 3]; }
+
+	struct dz_query_s const *q = dz_pack_query(dz, query,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		qlen);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, query, 8, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == dz_ut_sel(16, 16, 36));
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == dz_ut_sel(16, 16, 36));
+	assert(aln->ref_length == 8 && aln->query_length == 8 && aln->path_length == 8);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+
+	dz_destroy(dz);
+	free(query);
+}
+
 /* dz_scan skips the head of the reference */
 static void test_scan(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
@@ -761,6 +790,7 @@ int main(void)
 	test_extend_reverse_query();
 #endif
 	test_extend_short_query();
+	test_extend_long_query();
 	test_trace();
 	test_trace_head_ins();
 	test_scan();
