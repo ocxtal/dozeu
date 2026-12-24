@@ -63,13 +63,14 @@ struct dz_forefront_s const *max = ff[0];
 for(size_t i = 1; i < 4; i++) { if(ff[i]->max > max->max) { max = ff[i]; } }
 
 struct dz_alignment_s const *aln = dz_trace(dz, max);
-printf("score(%d), path(%s)\n", aln->score, aln->path);
+if(aln != NULL) { printf("score(%d), path(%s)\n", aln->score, aln->path); }
 
 dz_flush(dz);       /* frees everything above and readies dz for the next alignment */
 dz_destroy(dz);
 ```
 
 * The caller visits the nodes of the target graph in topological order and chooses the forefront to trace from.
+* `dz_trace` returns NULL if there is no positive-scoring path. Functions that return a pointer also return NULL on invalid input.
 * `dz_align_init` takes the longest gap to allow. The X-drop threshold `xt` is `gap_open + gap_extend * max_gap_len`.
 * Queries, forefronts, and alignments live in the context and are invalidated by `dz_flush`. `dz_trim` releases the memory retained after a flush.
 * `dz_scan` takes the same arguments as `dz_extend` and lets the alignment start at any position in the target. Use it to find the best starting point when there is no seed.
@@ -93,10 +94,13 @@ Define these before including `dozeu.h`.
 | `DZ_EXACT_BLAST` | Tests the X-drop on each cell as BLAST's `Blast_SemiGappedAlign` does. By default it is tested on each vector of eight cells. |
 | `DZ_SYMMETRIC_XDROP` | Tests the X-drop on each cell, symmetrically between the query and the target. Cannot be combined with `DZ_EXACT_BLAST`. |
 | `DZ_CIGAR_OP` | Path characters for mismatch, match, insertion, and deletion, from the lowest byte. The default is `0x04030201`. |
+| `dz_assert(expr)` | Checks scoring parameters and internal consistency. The default is `assert`. |
+| `dz_die(...)` | Called with a printf-style message when memory allocation fails. Must not return. The default prints it and exits. |
 
 ## Limitations
 
-* Scores in the matrix must be in [-64, 63], and the X-drop threshold at most 32767.
+* Scores in the matrix must be in [-64, 63], and the full-length bonus must not be negative.
+* `gap_open + 7 * gap_extend` must be at most 32767, and the X-drop threshold at most 32703.
 * `dz_scan` cannot handle long queries. The query length times the match score must stay below about 32000. `dz_extend` has no such limit.
 * Vectors are 128 bits wide. Wider SIMD is not used.
 

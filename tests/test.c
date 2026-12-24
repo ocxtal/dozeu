@@ -424,6 +424,71 @@ static void test_trace(void) {
 	dz_destroy(dz);
 }
 
+/* forefronts without the end of a path */
+static void test_trace_no_path(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, dz_unittest_query_length);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+
+	/* no positive score */
+	struct dz_forefront_s const *zero = dz_extend(dz, q, &aln_init.root, 1, dz_ut_sel("C", "\x1", "W"), 1, 1, aln_init.xt);
+	assert(zero->max == 0);
+	assert(dz_trace(dz, zero) == NULL);
+
+	/* the max is in the previous node */
+	struct dz_forefront_s const *prev = dz_extend(dz, q, &aln_init.root, 1, dz_ut_sel("AG", "\x0\x2", "MA"), 2, 2, aln_init.xt);
+	struct dz_forefront_s const *next = dz_extend(dz, q, &prev, 1, dz_ut_sel("G", "\x2", "W"), 1, 3, aln_init.xt);
+	assert(next->max == dz_ut_sel(4, 4, 9));
+	assert(dz_trace(dz, next) == NULL);
+
+	dz_destroy(dz);
+}
+
+static void test_calc_max_pos(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, dz_unittest_query_length);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+
+	/* the max is at the second of the three columns */
+	struct dz_forefront_s const *prev = dz_extend(dz, q, &aln_init.root, 1, dz_ut_sel("AGG", "\x0\x2\x2", "MAW"), 3, 1, aln_init.xt);
+	assert(dz_calc_max_rpos(prev) == 1);
+	assert(dz_calc_max_qpos(prev) == 2);
+	assert(dz_calc_max_pos(prev) == (((uint64_t)1<<32) | 2));
+
+	/* the max is in the previous node */
+	struct dz_forefront_s const *next = dz_extend(dz, q, &prev, 1, dz_ut_sel("GG", "\x2\x2", "WW"), 2, 2, aln_init.xt);
+	assert(dz_calc_max_rpos(next) == 2);
+	assert(dz_calc_max_qpos(next) == 0);
+	assert(dz_calc_max_pos(next) == (uint64_t)2<<32);
+
+	assert(dz_calc_max_rpos(NULL) == 0);
+	assert(dz_calc_max_qpos(NULL) == 0);
+	assert(dz_calc_max_pos(NULL) == 0);
+
+	dz_destroy(dz);
+}
+
+static void test_null_input(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, dz_unittest_query_length);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	char const *ref = dz_ut_sel("A", "\x0", "M");
+	struct dz_forefront_s const *ff[2] = { aln_init.root, NULL };
+
+	assert(dz_pack_query_forward(dz, NULL, 0, 3) == NULL);
+	assert(dz_pack_query_reverse(dz, NULL, 0, 3) == NULL);
+	assert(dz_pack_query(dz, NULL, 0, -3) == NULL);
+
+	assert(dz_extend(dz, NULL, ff, 1, ref, 1, 1, aln_init.xt) == NULL);
+	assert(dz_extend(dz, q, NULL, 1, ref, 1, 1, aln_init.xt) == NULL);
+	assert(dz_extend(dz, q, ff, 2, ref, 1, 1, aln_init.xt) == NULL);
+	assert(dz_extend(dz, q, ff, 1, NULL, 1, 1, aln_init.xt) == NULL);
+
+	assert(dz_trace(dz, NULL) == NULL);
+
+	dz_destroy(dz);
+}
+
 /* the query has an extra base at the head; the insertion lives in the root column */
 static void test_trace_head_ins(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
@@ -875,6 +940,16 @@ static int8_t const dz_unittest_qual_matrix[DZ_QUAL_MATRIX_SIZE] = {
 	[40 * 16] = 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2
 };
 
+static void test_qual_adj_null_input(void) {
+	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
+
+	assert(dz_qual_adj_pack_query_forward(dz, "ACG", NULL, 0, 3) == NULL);
+	assert(dz_qual_adj_pack_query_reverse(dz, "ACG", NULL, 0, 3) == NULL);
+	assert(dz_qual_adj_pack_query(dz, &"ACG"[3], NULL, 0, -3) == NULL);
+
+	dz_destroy(dz);
+}
+
 /* each base is scored with the matrix of its quality */
 static void test_qual_adj_extend(void) {
 	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
@@ -1022,6 +1097,9 @@ int main(void)
 	test_extend_short_query();
 	test_extend_long_query();
 	test_trace();
+	test_trace_no_path();
+	test_calc_max_pos();
+	test_null_input();
 	test_trace_head_ins();
 	test_scan();
 	test_extend_bonus();
@@ -1029,6 +1107,7 @@ int main(void)
 	test_scan_leading_drop();
 #endif
 #ifdef DZ_QUAL_ADJ
+	test_qual_adj_null_input();
 	test_qual_adj_extend();
 	test_qual_adj_asym();
 	test_qual_adj_scan();

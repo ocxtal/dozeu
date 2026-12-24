@@ -97,14 +97,16 @@ int main(void)
 		max
 	);
 
-	printf("ref_length(%u), query_length(%u), score(%d), path(%s)\n", aln->ref_length, aln->query_length, aln->score, aln->path);
-	for(size_t i = 0; i < aln->span_length; i++) {
-		struct dz_path_span_s const *s = &aln->span[i];
-		printf("node_id(%u), subpath_length(%u), subpath(%.*s)\n",
-			s->id,
-			s[1].offset - s[0].offset,
-			s[1].offset - s[0].offset, &aln->path[s->offset]
-		);
+	if(aln != NULL) {
+		printf("ref_length(%u), query_length(%u), score(%d), path(%s)\n", aln->ref_length, aln->query_length, aln->score, aln->path);
+		for(size_t i = 0; i < aln->span_length; i++) {
+			struct dz_path_span_s const *s = &aln->span[i];
+			printf("node_id(%u), subpath_length(%u), subpath(%.*s)\n",
+				s->id,
+				s[1].offset - s[0].offset,
+				s[1].offset - s[0].offset, &aln->path[s->offset]
+			);
+		}
 	}
 
 	/* clean up */
