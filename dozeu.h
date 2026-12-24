@@ -916,100 +916,89 @@ void *dz_mem_stream_right_alloc(
  * on N (bit 4), leaving the padding (bit 5) at the minimum score
  */
 #define _dz_shuffle_score(_mat, _xv) ( \
-    _mm_blendv_epi8(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), _mm_set1_epi8(DZ_SCORE_OFS), \
-        _mm_andnot_si128(_mm_slli_epi16((_xv), 2), _mm_slli_epi16((_xv), 3))) \
+    _mm_blendv_epi8( \
+        _mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), \
+        _mm_set1_epi8(DZ_SCORE_OFS), \
+        _mm_andnot_si128(_mm_slli_epi16((_xv), 2), _mm_slli_epi16((_xv), 3)) \
+    ) \
 )
 
-/**
- * @macro _calc_bonus
- * @brief add bonus to cells on the tail row; bonus constant vectors are always placed just before parr
- */
+/* add bonus to cells on the tail row; bonus constant vectors are always placed just before parr */
 #ifdef DZ_FULL_LENGTH_BONUS
 #define _init_bonus(_query) \
     uint32_t blim = (_query)->blen - 1; \
     uint8_t const *pbonus = (_query)->arr;
-
-#define _add_bonus(_i, _v)          ( _mm_add_epi16((_v), _mm_load_si128(&((__m128i const *)pbonus)[-2 + ((_i) == blim)])) )
+#define _add_bonus(_i, _v) ( \
+    _mm_add_epi16((_v), _mm_load_si128(&((__m128i const *)pbonus)[-2 + ((_i) == blim)])) \
+)
 #else
 #define _init_bonus(_query)         ;
 #define _add_bonus(_i, _v)          ( (_v) )
 #endif
 
-#if defined(DZ_NUCL_ASCII)
 #ifdef DZ_QUAL_ADJ
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
     uint32_t rch = conv[_rt[-_rrem] & 0x0f]; \
-    /* debug("rch(%c, %u, %x)", _rt[-_rrem], rch, rch); */ \
     uint8_t const *parr = (_query)->arr; \
     uint8_t const *qarr = dz_quals(_query); \
     __m128i const rv = _mm_set1_epi8(rch);
-
 #define _calc_score_profile(_i) ({ \
     /* load qual and query index values */ \
     __m128i qxv = _mm_cvtepi8_epi16(_mm_loadl_epi64((__m128i const *)&qarr[(_i) * L])); \
-    __m128i sxv = _mm_or_si128(rv, _mm_loadl_epi64((__m128i const *)&parr[(_i) * L])); /* note: left in 8-bit */\
+    __m128i sxv = _mm_or_si128(rv, _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]));  /* note: left in 8-bit */ \
     __m128i sc; \
     if(_mm_movemask_epi8(_mm_cmpeq_epi8(qxv, _mm_alignr_epi8(qxv, qxv, 2))) == 0xffff) { \
         /* we have uniform quality values, so we can pull from just one matrix */ \
         int8_t const *qual_mat = dz_qual_matrix(self) + 32 * (*((int16_t *)&qxv)); \
         sc = _mm_cvtepi8_epi16(_dz_shuffle_score(qual_mat, sxv)); \
-    } \
-    else { \
-        /* combine the qual and sequence indexes */\
-        __m128i xv = _mm_or_si128(_mm_slli_epi16(qxv, 5), \
-                                  _mm_and_si128(_mm_cvtepi8_epi16(sxv), _mm_set1_epi16(0x1f))); \
+    } else { \
+        /* combine the qual and sequence indexes */ \
+        __m128i xv = _mm_or_si128( \
+            _mm_slli_epi16(qxv, 5), \
+            _mm_and_si128(_mm_cvtepi8_epi16(sxv), _mm_set1_epi16(0x1f)) \
+        ); \
         print_vector(xv); \
         /* get the scores from the quality matrices (unvectorized, unfortunately) */ \
         int8_t const *qual_mat = dz_qual_matrix(self); \
-        sc = _mm_setr_epi16(qual_mat[_mm_extract_epi16(xv, 0)], \
-                            qual_mat[_mm_extract_epi16(xv, 1)], \
-                            qual_mat[_mm_extract_epi16(xv, 2)], \
-                            qual_mat[_mm_extract_epi16(xv, 3)], \
-                            qual_mat[_mm_extract_epi16(xv, 4)], \
-                            qual_mat[_mm_extract_epi16(xv, 5)], \
-                            qual_mat[_mm_extract_epi16(xv, 6)], \
-                            qual_mat[_mm_extract_epi16(xv, 7)]); \
+        sc = _mm_setr_epi16( \
+            qual_mat[_mm_extract_epi16(xv, 0)], \
+            qual_mat[_mm_extract_epi16(xv, 1)], \
+            qual_mat[_mm_extract_epi16(xv, 2)], \
+            qual_mat[_mm_extract_epi16(xv, 3)], \
+            qual_mat[_mm_extract_epi16(xv, 4)], \
+            qual_mat[_mm_extract_epi16(xv, 5)], \
+            qual_mat[_mm_extract_epi16(xv, 6)], \
+            qual_mat[_mm_extract_epi16(xv, 7)] \
+        ); \
         /* clear the padding */ \
-        __m128i const pv = _mm_cvtepi8_epi16(_mm_cmpeq_epi8(_mm_and_si128(sxv, _mm_set1_epi8(0x20)), _mm_set1_epi8(0x20))); \
+        __m128i const padv = _mm_set1_epi8(0x20); \
+        __m128i const pv = _mm_cvtepi8_epi16(_mm_cmpeq_epi8(_mm_and_si128(sxv, padv), padv)); \
         sc = _mm_andnot_si128(pv, sc); \
     } \
-    print_vector(sc) \
-    sc; \
-})
-#else
-#define _init_rch(_query, _rt, _rrem) \
-    _init_bonus(_query); \
-    uint32_t rch = conv[_rt[-_rrem] & 0x0f]; \
-    /* debug("rch(%c, %u, %x)", _rt[-_rrem], rch, rch); */ \
-    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch > rT ? 4 : rch))];
-
-#define _calc_score_profile(_i) ({ \
-    __m128i sc = _mm_cvtepi8_epi16(_mm_loadl_epi64((__m128i const *)&parr[(_i) * L])); \
     print_vector(sc); \
     sc; \
 })
-#endif
+#else
+#if defined(DZ_NUCL_ASCII)
+#define _init_rch(_query, _rt, _rrem) \
+    _init_bonus(_query); \
+    uint32_t rch = conv[_rt[-_rrem] & 0x0f]; \
+    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch > rT ? 4 : rch))];
 #elif defined(DZ_NUCL_2BIT)
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
     uint32_t rch = dir < 0 ? _rt[-_rrem] : (_rt[-_rrem] ^ 0x03); \
-    /* debug("rch(%c, %u, %x)", _rt[-_rrem], rch, rch); */ \
     int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch & 0x03))];
-
-#define _calc_score_profile(_i) ({ \
-    __m128i sc = _mm_cvtepi8_epi16(_mm_loadl_epi64((__m128i const *)&parr[(_i) * L])); \
-    sc; \
-})
 #else /* DZ_PROTEIN */
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
     uint32_t rch = _rt[-_rrem] & 0x1f; \
-    /* debug("rch(%c, %u, %x)", _rt[-_rrem], rch, rch); */ \
     int8_t const *parr = (int8_t const *)&(_query)->arr[rch * (_query)->blen * L];
-
+#endif
 #define _calc_score_profile(_i) ({ \
     __m128i sc = _mm_cvtepi8_epi16(_mm_loadl_epi64((__m128i const *)&parr[(_i) * L])); \
+    print_vector(sc); \
     sc; \
 })
 #endif
@@ -1019,15 +1008,18 @@ void *dz_mem_stream_right_alloc(
     __m128i _t = _mm_minpos_epu16(_mm_xor_si128((_v), _mm_set1_epi16(-1))); \
     dz_rm_ofs(0xffff ^ _mm_extract_epi16(_t, 0)); \
 })
-
+#define _prefix_max(_v) { \
+    (_v) = _mm_max_epu16((_v), _mm_slli_si128((_v), 2)); \
+    (_v) = _mm_max_epu16((_v), _mm_slli_si128((_v), 4)); \
+    (_v) = _mm_max_epu16((_v), _mm_slli_si128((_v), 8)); \
+}
 #define _load_vector(_p) \
-    __m128i e = _mm_load_si128((__m128i const *)(&dz_cswgv(_p)->e)); /* print_vector(e); */ \
-    __m128i s = _mm_load_si128((__m128i const *)(&dz_cswgv(_p)->s)); /* print_vector(s); */
-
+    __m128i e = _mm_load_si128(&dz_cswgv(_p)->e); \
+    __m128i s = _mm_load_si128(&dz_cswgv(_p)->s);
 #define _store_vector(_p) { \
-    _mm_store_si128((__m128i *)(&dz_swgv(_p)->e), e); \
-    _mm_store_si128((__m128i *)(&dz_swgv(_p)->f), f); \
-    _mm_store_si128((__m128i *)(&dz_swgv(_p)->s), s); \
+    _mm_store_si128(&dz_swgv(_p)->e, e); \
+    _mm_store_si128(&dz_swgv(_p)->f, f); \
+    _mm_store_si128(&dz_swgv(_p)->s, s); \
 }
 
 /*
@@ -1115,9 +1107,7 @@ void *dz_mem_stream_right_alloc(
 #define _xdrop_vector(_ts) { \
     if(dz_unlikely(_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_max_epu16(_ts, t), t)) != 0xffff)) { \
         t = _mm_max_epu16(t, _ts); \
-        t = _mm_max_epu16(t, _mm_slli_si128(t, 2)); \
-        t = _mm_max_epu16(t, _mm_slli_si128(t, 4)); \
-        t = _mm_max_epu16(t, _mm_slli_si128(t, 8)); \
+        _prefix_max(t); \
         tb = _mm_shuffle_epi8(t, fbcv); \
         maxv = _mm_max_epu16(maxv, _ts); \
     } \
@@ -1138,22 +1128,19 @@ void *dz_mem_stream_right_alloc(
 }
 #endif
 
+/* updates e, f, s, ps and pf; maxv through _xdrop_vector */
 #define _update_vector(_p) { \
     __m128i sc = _add_bonus(_p, _calc_score_profile(_p)); \
     __m128i te = _mm_subs_epu16(_mm_max_epu16(e, _mm_subs_epu16(s, div)), dev); \
-    /* print_vector(_mm_alignr_epi8(s, ps, 14)); print_vector(sc); */ \
     __m128i ts = _mm_max_epu16(te, _mm_subs_epu16(_mm_adds_epu16(sc, _mm_alignr_epi8(s, ps, 14)), ofs)); \
     ps = s; \
     /* vertical gap by a prefix max, with the extension to each row added in advance */ \
     __m128i tx = _mm_adds_epu16(ts, gevr); \
-    tx = _mm_max_epu16(tx, _mm_slli_si128(tx, 2)); \
-    tx = _mm_max_epu16(tx, _mm_slli_si128(tx, 4)); \
-    tx = _mm_max_epu16(tx, _mm_slli_si128(tx, 8)); \
+    _prefix_max(tx); \
     __m128i const tf = _mm_subs_epu16(_mm_max_epu16(_mm_slli_si128(tx, 2), pf), givr); \
     pf = _mm_subs_epu16(_mm_max_epu16(pf, _mm_shuffle_epi8(tx, fbcv)), gev8); \
     ts = _mm_max_epu16(ts, tf); print_vector(ts); \
     _xdrop_vector(ts); \
-    /* print_vector(te); print_vector(_add_bonus(_p, ts)); print_vector(tf); print_vector(maxv);*/ \
     e = te; f = tf; \
 }
 
@@ -2116,7 +2103,6 @@ uint64_t dz_calc_max_qpos(struct dz_forefront_s const *forefront)
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     #define _dp(_cap)                   ( (struct dz_swgv_s const *)(_cap) - (_cap)->r.epos )
 
-    _init_bonus(forefront->query);
     struct dz_cap_s const *pcap = forefront->mcap;
     __m128i const maxv = _mm_set1_epi16(dz_add_ofs(forefront->inc));
     /* changing this loop as well, since only the forward range can hold the max, and the traceback can only walk within it */
