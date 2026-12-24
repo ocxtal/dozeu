@@ -4,6 +4,8 @@
  * Copyright (c) 2018 Hajime Suzuki, The University of Tokyo
  * Copyright (c) 2020-2022 Jordan M. Eizenga, UC Santa Cruz
  * Copyright (c) 2020-2023 Adam M. Novak, UC Santa Cruz
+ * Copyright (c) 2020 Evan Nemerson
+ * Copyright (c) 2020 Michael R. Crusoe
  * Copyright (c) 2026 Muaaz Gul Awan, NVIDIA Corporation
  * Copyright (c) 2026 Hajime Suzuki, National Cancer Center Research Institute
  *

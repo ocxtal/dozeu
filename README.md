@@ -111,12 +111,10 @@ X-drop DP as in BLAST [1], with the DP columns of the predecessors merged at eac
 
 ## Acknowledgements
 
-The current API, allocator, quality-adjusted scoring, and many correctness fixes were contributed through vgteam's use and maintenance of dozeu. Contributors to these changes include Adam M. Novak, Jordan M. Eizenga, Evan Nemerson, Michael R. Crusoe, and Muaaz Gul Awan.
+The current API, allocator, quality-adjusted scoring, SIMDe support, and many correctness fixes were contributed through vgteam's use and maintenance of dozeu. Contributors to these changes include Adam M. Novak, Jordan M. Eizenga, Evan Nemerson, Michael R. Crusoe, and Muaaz Gul Awan.
 
 Erik Garrison described the internals of vg and provided insightful comments about alignment algorithms. He also did much of the first integration of dozeu into vg. Toshiaki Katayama and the DBCLS staff organized the third RDF Summit in Kyoto, where work on dozeu began.
 
 ## License
 
-MIT
-
-Copyright 2018-2026, Hajime Suzuki and contributors
+See [LICENSE](LICENSE).
