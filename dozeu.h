@@ -65,61 +65,11 @@ extern "C" {
 #ifndef DZ_CIGAR_OP
 #  define DZ_CIGAR_OP               0x04030201
 #endif
+#if defined(DZ_PROTEIN) && !defined(DZ_MAT_SIZE)
+#  define DZ_MAT_SIZE               ( 32 )
+#endif
 #ifndef dz_cmp_max
 #  define dz_cmp_max(x, y)          ( (x) > (y) )
-#endif
-
-/* default encoding: ascii */
-#ifndef DZ_PROTEIN
-#  if !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
-#    define DZ_NUCL_ASCII
-#  endif
-
-#if defined(DZ_NUCL_2BIT) && defined(DZ_QUAL_ADJ)
-#error "Base quality adjustment is only supported in ASCII configuration"
-#endif
-
-/* define DZ_N_AS_UNMATCHING_BASE to penalize Ns, otherwise scores for (x, N) and (N, x) are always set zero */
-// #define DZ_N_AS_UNMATCHING_BASE
-enum dz_alphabet {
-    rA = 0x00, rC = 0x01, rG = 0x02, rT = 0x03, rU = 0x03,
-    qA = 0x00, qC = 0x04, qG = 0x08, qT = 0x0c, qU = 0x0c,
-    #ifdef DZ_N_AS_UNMATCHING_BASE
-        rN = 0x04, qN = 0x02, qS = 0xa0
-    #else
-        rN = 0x90, qN = 0x90, qS = 0xa0     /* pshufb instruction clears the column when the 7-th bit of the index is set */
-    #endif
-};
-#ifdef DZ_FULL_LENGTH_BONUS
-#define dz_end_bonus(_self, _query, _i)            ((_i) / 8 == (_query)->blen - 1 ? (_query)->bonus[8 + ((_i) & 7)] : 0)
-#else
-#define dz_end_bonus(_self, _query, _i)            0
-#endif
-
-/* get the first index of the quals from a packed query (only valid if DZ_QUAL_ADJ is defined) */
-#define dz_quals(_query)                           ( (uint8_t const *) &(_query)->arr[(_query)->arr_end] )
-/* get the base quality adjusted matrix (only valid if DZ_QUAL_ADJ is defined) */
-#define dz_qual_matrix(_self)                      ( (int8_t const *)((_self) + 1) )
-
-#define dz_pair_score(_self, _q, _r, _i)           ( (_self)->matrix[((_r) | (_q)->arr[(_i)]) & 0x1f] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i))
-
-#define dz_qual_adj_pair_score(_self, _q, _r, _i)  ( dz_qual_matrix(_self)[(((uint32_t) dz_quals(_q)[(_i)]) << 5) | ((uint32_t)(_r)) | ((uint32_t)((_q)->arr[(_i)] & 0x1f))] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) )
-
-#define dz_pair_eq(_self, _q, _r, _i)              ( (uint32_t)((_q)->arr[(_i)]) == ((uint32_t)(_r)<<2) )
-
-#else // ! DZ_PROTEIN
-
-/* protein */
-#  ifndef DZ_MAT_SIZE
-#    define DZ_MAT_SIZE             ( 32 )
-#  endif
-#ifdef DZ_FULL_LENGTH_BONUS
-#define dz_end_bonus(_self, _query, _i)            ((_i) / 8 == (_query)->blen - 1 ? (_query)->bonus[8 + ((_i) & 7)] : 0)
-#else
-#define dz_end_bonus(_self, _query, _i)            0
-#endif
-#define dz_pair_score(_self, _q, _r, _i)    ( (int8_t)((_q)->arr[(_r) * (_q)->blen * L + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i))
-#define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->q[(_i) - 1] & 0x1f) == (uint32_t)(_r) )
 #endif
 
 /* utils */
@@ -182,6 +132,56 @@ enum dz_alphabet {
 dz_static_assert(dz_add_ofs(DZ_CELL_MIN) == 0);     /* the vector shifts fill in the minimum */
 
 #define DZ_SCORE_OFS                ( 64 )
+
+/* default encoding: ascii */
+#ifndef DZ_PROTEIN
+#  if !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
+#    define DZ_NUCL_ASCII
+#  endif
+
+#if defined(DZ_NUCL_2BIT) && defined(DZ_QUAL_ADJ)
+#error "Base quality adjustment is only supported in ASCII configuration"
+#endif
+
+/* define DZ_N_AS_UNMATCHING_BASE to penalize Ns, otherwise scores for (x, N) and (N, x) are always set zero */
+// #define DZ_N_AS_UNMATCHING_BASE
+enum dz_alphabet {
+    rA = 0x00, rC = 0x01, rG = 0x02, rT = 0x03, rU = 0x03,
+    qA = 0x00, qC = 0x04, qG = 0x08, qT = 0x0c, qU = 0x0c,
+    #ifdef DZ_N_AS_UNMATCHING_BASE
+        rN = 0x04, qN = 0x02, qS = 0xa0
+    #else
+        rN = 0x90, qN = 0x90, qS = 0xa0     /* pshufb instruction clears the column when the 7-th bit of the index is set */
+    #endif
+};
+#ifdef DZ_FULL_LENGTH_BONUS
+#define dz_end_bonus(_self, _query, _i)            ((_i) / 8 == (_query)->blen - 1 ? (_query)->bonus[8 + ((_i) & 7)] : 0)
+#else
+#define dz_end_bonus(_self, _query, _i)            0
+#endif
+
+/* get the first index of the quals from a packed query (only valid if DZ_QUAL_ADJ is defined) */
+#define dz_quals(_query)                           ( (uint8_t const *) &(_query)->arr[(_query)->arr_end] )
+/* get the base quality adjusted matrix (only valid if DZ_QUAL_ADJ is defined) */
+#define dz_qual_matrix(_self)                      ( (int8_t const *)((_self) + 1) )
+
+#define dz_pair_score(_self, _q, _r, _i)           ( (_self)->matrix[((_r) | (_q)->arr[(_i)]) & 0x1f] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i))
+
+#define dz_qual_adj_pair_score(_self, _q, _r, _i)  ( dz_qual_matrix(_self)[(((uint32_t) dz_quals(_q)[(_i)]) << 5) | ((uint32_t)(_r)) | ((uint32_t)((_q)->arr[(_i)] & 0x1f))] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) )
+
+#define dz_pair_eq(_self, _q, _r, _i)              ( (uint32_t)((_q)->arr[(_i)]) == ((uint32_t)(_r)<<2) )
+
+#else // ! DZ_PROTEIN
+
+/* protein */
+#ifdef DZ_FULL_LENGTH_BONUS
+#define dz_end_bonus(_self, _query, _i)            ((_i) / 8 == (_query)->blen - 1 ? (_query)->bonus[8 + ((_i) & 7)] : 0)
+#else
+#define dz_end_bonus(_self, _query, _i)            0
+#endif
+#define dz_pair_score(_self, _q, _r, _i)    ( (int8_t)((_q)->arr[(_r) * (_q)->blen * L + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i))
+#define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->q[(_i) - 1] & 0x1f) == (uint32_t)(_r) )
+#endif
 
 /* query; preconverted query sequence; blen = roundup(qlen, L) / L; array must have 16-byte-length margin at the tail */
 struct dz_query_s {
@@ -907,6 +907,16 @@ void *dz_mem_stream_right_alloc(
     /* return the forefront pointer */ \
     (struct dz_forefront_s const *)forefront; \
 })
+
+/*
+ * pshufb clears the lanes of N and the padding past the query end (bit 7 set); put the biased zero back
+ * on N (bit 4), leaving the padding (bit 5) at the minimum score
+ */
+#define _dz_shuffle_score(_mat, _xv) ( \
+    _mm_blendv_epi8(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), _mm_set1_epi8(DZ_SCORE_OFS), \
+        _mm_andnot_si128(_mm_slli_epi16((_xv), 2), _mm_slli_epi16((_xv), 3))) \
+)
+
 /**
  * @macro _calc_bonus
  * @brief add bonus to cells on the tail row; bonus constant vectors are always placed just before parr
@@ -921,15 +931,6 @@ void *dz_mem_stream_right_alloc(
 #define _init_bonus(_query)         ;
 #define _add_bonus(_i, _v)          ( (_v) )
 #endif
-
-/*
- * pshufb clears the lanes of N and the padding past the query end (bit 7 set); put the biased zero back
- * on N (bit 4), leaving the padding (bit 5) at the minimum score
- */
-#define _dz_shuffle_score(_mat, _xv) ( \
-    _mm_blendv_epi8(_mm_shuffle_epi8(_mm_load_si128((__m128i const *)(_mat)), (_xv)), _mm_set1_epi8(DZ_SCORE_OFS), \
-        _mm_andnot_si128(_mm_slli_epi16((_xv), 2), _mm_slli_epi16((_xv), 3))) \
-)
 
 #if defined(DZ_NUCL_ASCII)
 #ifdef DZ_QUAL_ADJ
@@ -1010,15 +1011,21 @@ void *dz_mem_stream_right_alloc(
 })
 #endif
 
-#define _load_vector(_p) \
-    __m128i e = _mm_load_si128((__m128i const *)(&dz_cswgv(_p)->e)); /* print_vector(e); */ \
-    __m128i s = _mm_load_si128((__m128i const *)(&dz_cswgv(_p)->s)); /* print_vector(s); */
-
 #define _hmax_vector(_v) ({ \
     /* horizontal max by phminposuw on the complement */ \
     __m128i _t = _mm_minpos_epu16(_mm_xor_si128((_v), _mm_set1_epi16(-1))); \
     dz_rm_ofs(0xffff ^ _mm_extract_epi16(_t, 0)); \
 })
+
+#define _load_vector(_p) \
+    __m128i e = _mm_load_si128((__m128i const *)(&dz_cswgv(_p)->e)); /* print_vector(e); */ \
+    __m128i s = _mm_load_si128((__m128i const *)(&dz_cswgv(_p)->s)); /* print_vector(s); */
+
+#define _store_vector(_p) { \
+    _mm_store_si128((__m128i *)(&dz_swgv(_p)->e), e); \
+    _mm_store_si128((__m128i *)(&dz_swgv(_p)->f), f); \
+    _mm_store_si128((__m128i *)(&dz_swgv(_p)->s), s); \
+}
 
 /* X-drop; per vector by default, per cell against the running max with DZ_EXACT_BLAST, and against t with DZ_SYMMETRIC_XDROP */
 #if defined(DZ_EXACT_BLAST) && defined(DZ_SYMMETRIC_XDROP)
@@ -1125,11 +1132,6 @@ void *dz_mem_stream_right_alloc(
     _xdrop_vector(ts); \
     /* print_vector(te); print_vector(_add_bonus(_p, ts)); print_vector(tf); print_vector(maxv);*/ \
     e = te; f = tf; \
-}
-#define _store_vector(_p) { \
-    _mm_store_si128((__m128i *)(&dz_swgv(_p)->e), e); \
-    _mm_store_si128((__m128i *)(&dz_swgv(_p)->f), f); \
-    _mm_store_si128((__m128i *)(&dz_swgv(_p)->s), s); \
 }
 
 /**
@@ -1860,7 +1862,6 @@ struct dz_query_s *dz_pack_query(
     }
 }
 
-
 /**
  * @fn dz_extend_intl
  */
@@ -2067,30 +2068,6 @@ struct dz_forefront_s const *dz_scan(
     return(dz_extend_intl(self, query, forefronts, n_forefronts, ref, rlen, rid, xt, 0));
 #endif
 }
-
-#undef _end_matrix
-#undef _begin_column_head
-#undef _begin_column
-#undef _end_column
-#undef _load_vector
-#undef _update_vector
-#undef _store_vector
-#undef _hmax_vector
-#undef _init_xdrop_consts
-#undef _init_xdrop
-#undef _load_tmax
-#undef _store_tmax
-#undef _merge_tmax
-#undef _has_max
-#undef _drop_cells
-#undef _xdrop_vector
-#undef _is_dropped
-#undef _drop_vector
-#undef _reaches_below
-#undef _extend_xdrop
-#undef _trim_band
-#undef _column_max
-
 
 // TODO: qual: this can probably be shared with qual/non-qual
 
@@ -2315,6 +2292,29 @@ _trace_head:;
     #undef _pair_score
     #undef _debug
 }
+
+#undef _end_matrix
+#undef _begin_column_head
+#undef _begin_column
+#undef _end_column
+#undef _load_vector
+#undef _update_vector
+#undef _store_vector
+#undef _hmax_vector
+#undef _init_xdrop_consts
+#undef _init_xdrop
+#undef _load_tmax
+#undef _store_tmax
+#undef _merge_tmax
+#undef _has_max
+#undef _drop_cells
+#undef _xdrop_vector
+#undef _is_dropped
+#undef _drop_vector
+#undef _reaches_below
+#undef _extend_xdrop
+#undef _trim_band
+#undef _column_max
 
 #undef _is_head
 #undef _dp
