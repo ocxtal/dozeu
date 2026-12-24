@@ -235,7 +235,11 @@ dz_static_assert(sizeof(struct dz_node_s) % sizeof(__m128i) == 0);
  */
 
 /* Score vector item. Array of these will be followed by a dz_cap_s, which leads with a range. */
+#ifdef DZ_SYMMETRIC_XDROP
+struct dz_swgv_s { __m128i e, f, s, t; };	/* t: max over the cells up to this row and column */
+#else
 struct dz_swgv_s { __m128i e, f, s; };
+#endif
 /* placed just after every score vector (as part of a cap) to indicate the length */
 struct dz_range_s { uint32_t spos, epos; };
 
@@ -867,6 +871,7 @@ void *dz_mem_stream_right_alloc(
 			__m128i const f = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].f), adjv); \
 			__m128i const s = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].s), adjv); \
 			_store_vector(&ccp[p]); \
+			_store_tmax(&ccp[p], _mm_max_epu16(_mm_subs_epu16(_mm_load_si128(&(_pdp)[p].t), adjv), tminv)); \
 		} \
 		_end_column(ccp, (_w).fr.spos, (_w).fr.epos, (_w).fr); \
 		cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
@@ -1042,13 +1047,47 @@ void *dz_mem_stream_right_alloc(
 	__m128i s = _mm_load_si128((__m128i const *)(&dz_cswgv(_p)->s)); /* print_vector(s); */
 
                      
-/* X-drop; per vector by default, per cell against the running max with DZ_EXACT_BLAST */
-#ifdef DZ_EXACT_BLAST
+#define _hmax_vector(_v) ({ \
+	/* horizontal max by phminposuw on the complement */ \
+	__m128i _t = _mm_minpos_epu16(_mm_xor_si128((_v), _mm_set1_epi16(-1))); \
+	dz_rm_ofs(0xffff ^ _mm_extract_epi16(_t, 0)); \
+})
+
+/* X-drop; per vector by default, per cell against the running max with DZ_EXACT_BLAST, and against t with DZ_SYMMETRIC_XDROP */
+#if defined(DZ_EXACT_BLAST) && defined(DZ_SYMMETRIC_XDROP)
+#error "DZ_EXACT_BLAST and DZ_SYMMETRIC_XDROP are exclusive"
+#endif
+#if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
 /* only s is masked; the gaps from a dropped cell are dropped anyway, as the threshold never decreases */
 #define _init_xdrop_consts() \
-	__m128i const xtv = _mm_set1_epi16(xt + 1);		/* +1 to always drop -inf */
+	__m128i const xtv = _mm_set1_epi16(xt + 1);		/* +1 to always drop -inf */ \
+	__m128i const tminv = _mm_set1_epi16(dz_min2(xt + 1 + DZ_SCORE_OFS, dz_add_ofs(0)));	/* t for unknown rows; enough to drop -inf + score */
+#ifdef DZ_SYMMETRIC_XDROP
+#define _init_xdrop() \
+	__m128i maxv = minv, tb = minv; \
+	__m128i const tmaxv = _mm_shuffle_epi8(_mm_load_si128(&pdp[w.fr.epos - 1].t), fbcv);
+#define _load_tmax(_t)				__m128i t = _mm_max_epu16((_t), tb);
+#define _store_tmax(_p, _t)			{ _mm_store_si128(&dz_swgv(_p)->t, (_t)); }
+#define _merge_tmax(_ff, _tdp, _adjv) { \
+	__m128i t = _mm_setzero_si128(); \
+	for(uint64_t p = (_ff)->fr.spos; (_ff)->fr.spos < (_ff)->fr.epos && p < w.fr.epos; p++) { \
+		t = p < (_ff)->fr.epos ? _mm_subs_epu16(_mm_load_si128(&(_tdp)[p].t), (_adjv)) : _mm_shuffle_epi8(t, fbcv); \
+		_store_tmax(&cdp[p], _mm_max_epu16(t, _mm_load_si128(&cdp[p].t))); \
+	} \
+}
+#define _has_max(_p)				( _mm_extract_epi16(cdp[_p].t, 7) == _mm_extract_epi16(_mm_max_epu16(tmaxv, tb), 0) )
+#define _column_max() ({ \
+	/* dz_scan takes the max for each node, which may be less than t */ \
+	if(dz_unlikely(w.inc < dz_rm_ofs(_mm_extract_epi16(tmaxv, 0)))) { \
+		for(uint64_t p = w.r.spos; p < w.r.epos; p++) { maxv = _mm_max_epu16(maxv, _mm_load_si128(&cdp[p].s)); } \
+	} \
+	_hmax_vector(maxv); \
+})
+#else
 #define _init_xdrop()				__m128i maxv = minv, tb = _mm_set1_epi16(dz_add_ofs(w.inc));
-#define _load_tmax()				__m128i t = tb;
+#define _load_tmax(_t)				__m128i t = tb;
+#define _has_max(_p)				( 1 )
+#endif
 #define _drop_cells(_v)				( _mm_andnot_si128(_mm_cmpeq_epi16(_mm_subs_epu16((_v), _mm_subs_epu16(t, xtv)), _mm_setzero_si128()), (_v)) )
 #define _xdrop_vector(_ts) { \
 	if(dz_unlikely(_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_max_epu16(_ts, t), t)) != 0xffff)) { \
@@ -1071,7 +1110,8 @@ void *dz_mem_stream_right_alloc(
 }
 #define _trim_band() { \
 	while(w.fr.spos < w.fr.epos && dz_is_all_zero(cdp[w.fr.spos].s)) { w.fr.spos++; } \
-	while(w.fr.spos < w.fr.epos && dz_is_all_zero(cdp[w.fr.epos - 1].s)) { w.fr.epos--; } \
+	/* the last vector must have the max over all the columns in t */ \
+	while(w.fr.spos < w.fr.epos && dz_is_all_zero(cdp[w.fr.epos - 1].s) && _has_max(w.fr.epos - 2)) { w.fr.epos--; } \
 }
 #else
 #define _init_xdrop_consts()		;
@@ -1079,7 +1119,7 @@ void *dz_mem_stream_right_alloc(
 	__m128i maxv = minv; \
 	__m128i const xtv = _mm_set1_epi16(dz_add_ofs(w.inc - xt));	/* next offset == current max thus X-drop threshold is always -xt */ \
 	uint64_t first_drop = w.fr.epos;
-#define _load_tmax()				;
+#define _load_tmax(_t)				;
 #define _xdrop_vector(_ts)			{ maxv = _mm_max_epu16(maxv, _ts); s = _ts; }
 #define _is_dropped()				( dz_is_all_zero(_mm_subs_epu16(s, xtv)) )
 #define _drop_vector(_p) { \
@@ -1095,11 +1135,11 @@ void *dz_mem_stream_right_alloc(
 #define _extend_xdrop()				{ first_drop = w.fr.epos; f = _mm_subs_epu16(f, gev8); s = _mm_subs_epu16(s, gev8); }
 #define _trim_band()				{ w.fr.epos = dz_min2(first_drop, w.fr.epos); }	/* we xdropped a contiguous block of vectors at the end of this column */
 #endif
-#define _column_max() ({ \
-	/* horizontal max by phminposuw on the complement */ \
-	__m128i _t = _mm_minpos_epu16(_mm_xor_si128(maxv, _mm_set1_epi16(-1))); \
-	dz_rm_ofs(0xffff ^ _mm_extract_epi16(_t, 0)); \
-})
+#ifndef DZ_SYMMETRIC_XDROP
+#define _store_tmax(_p, _t)			;
+#define _merge_tmax(_ff, _tdp, _adjv)	;
+#define _column_max()				( _hmax_vector(maxv) )
+#endif
 
 #define _update_vector(_p) { \
 	__m128i sc = _add_bonus(_p, _calc_score_profile(_p)); \
@@ -1320,7 +1360,7 @@ struct dz_alignment_init_s dz_align_init(
     assert(dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX);
     int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
 
-#ifdef DZ_EXACT_BLAST
+#if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
     int32_t const gi = self->giv[0], ge = self->gev[0];
     size_t root_len = 1 + (xt < gi ? 0 : (size_t)(xt - gi) / ge);
     __m128i const xtv = _mm_set1_epi16(dz_add_ofs(-xt));
@@ -1346,6 +1386,7 @@ struct dz_alignment_init_s dz_align_init(
             __m128i const s = _mm_and_si128(t, xkeep), f = s;
             _store_vector(&dp[p]);
         }
+        _store_tmax(&dp[p], _mm_set1_epi16(dz_add_ofs(0)));
         if (p == 0) {
             s = _mm_load_si128((__m128i const *)self->rev);
         }
@@ -1881,6 +1922,7 @@ struct dz_query_s *dz_pack_query(
 	for(uint64_t p = w.fr.spos; p < w.fr.epos; p++) { \
 		/* memset(cdp, 0xff, sizeof(struct dz_swgv_s) * (w.r.epos - w.r.spos)); */ \
 		__m128i const e = _mm_set1_epi16(dz_add_ofs(INT16_MIN)), f = e, s = e; _store_vector(&cdp[p]); \
+		_store_tmax(&cdp[p], tminv); \
 	} \
 	/* paste the last vectors */ \
 	for(size_t i = 0; i < n_forefronts; i++) { \
@@ -1899,6 +1941,7 @@ struct dz_query_s *dz_pack_query(
 			_mm_store_si128(&cdp[p].s, _mm_max_epu16(s, _mm_load_si128(&cdp[p].s))); \
 			print_vector(s); \
 		} \
+		_merge_tmax(forefronts[i], tdp, adjv); \
 	} \
     w.r = w.fr;\
 	_end_column(cdp, w.fr.spos, w.fr.epos, w.fr); \
@@ -1920,10 +1963,11 @@ struct dz_query_s *dz_pack_query(
     w.r = w.fr; \
 	for(uint64_t p = w.fr.spos; p < w.fr.epos; p++) { \
 		_load_vector(&pdp[p]); \
-		_load_tmax(); \
+		_load_tmax(_mm_load_si128(&pdp[p].t)); \
         _update_vector(p); \
 		_drop_vector(p); \
 		_store_vector(&cdp[p]); \
+		_store_tmax(&cdp[p], t); \
 	} \
     /* \
      * if not reached the forefront of the query sequence, try the extension. This is needed even when the vectors \
@@ -1932,12 +1976,12 @@ struct dz_query_s *dz_pack_query(
      */ \
 	if(w.fr.epos < query->blen && _reaches_below()) { \
 		/* forefront extension; clip the column length if too long */ \
-		_load_tmax(); \
+		_load_tmax(tmaxv); \
 		__m128i e = minv, s = minv; _update_vector(w.fr.epos); \
 		uint64_t const ext_end = dz_min2(query->blen, w.fr.epos + max_ext);	/* within the reservation */ \
 		do { \
 			if(_is_dropped()) { break; } \
-            _store_vector(&cdp[w.fr.epos]); w.fr.epos++; w.r.epos++; \
+            _store_vector(&cdp[w.fr.epos]); _store_tmax(&cdp[w.fr.epos], t); w.fr.epos++; w.r.epos++; \
 			_extend_xdrop(); \
 		} while(w.fr.epos < ext_end); \
 	} \
@@ -2004,6 +2048,7 @@ struct dz_forefront_s const *dz_extend_intl(
 	w.query = query;
 	/* first iterate over the incoming edge objects to get the current max */
 	uint64_t adj[n_forefronts];							/* keep variable length array out of statement expression to avoid a bug of icc */
+	_init_xdrop_consts();
 	struct dz_swgv_s *pdp = _merge_column(w, adj, forefronts, n_forefronts, query, init_s);
 	/* fetch the first base */
 	int64_t rrem = rlen, dir = rlen < 0 ? 1 : -1;
@@ -2012,7 +2057,6 @@ struct dz_forefront_s const *dz_extend_intl(
 	/* the extension below the band decreases by gev per row until it falls below max - xt */
 	uint64_t const max_ext = 1 + ((uint64_t)xt + DZ_SCORE_OFS) / (L * self->gev[0]);
 	int32_t const rebase_max = DZ_CELL_REBASE_MAX - (int32_t)(L * self->gev[0]);	/* gevr is added to the cells */
-	_init_xdrop_consts();
 	while(rrem != 0 && w.fr.spos < w.fr.epos) {
 		pdp = _fill_column(w, pdp, query, rt, rrem, xt, init_s, max_ext); rrem += dir;
 		debug("rrem(%" PRId64 "), [%u, %u)", rrem, w.fr.spos, w.fr.epos);
@@ -2072,9 +2116,13 @@ struct dz_forefront_s const *dz_scan(
 #undef _load_vector
 #undef _update_vector
 #undef _store_vector
+#undef _hmax_vector
 #undef _init_xdrop_consts
 #undef _init_xdrop
 #undef _load_tmax
+#undef _store_tmax
+#undef _merge_tmax
+#undef _has_max
 #undef _drop_cells
 #undef _xdrop_vector
 #undef _is_dropped
