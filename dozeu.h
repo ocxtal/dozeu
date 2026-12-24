@@ -939,7 +939,7 @@ void *dz_mem_stream_right_alloc(
     __m128i sc; \
     if(_mm_movemask_epi8(_mm_cmpeq_epi8(qxv, _mm_alignr_epi8(qxv, qxv, 2))) == 0xffff) { \
         /* we have uniform quality values, so we can pull from just one matrix */ \
-        int8_t const *qual_mat = dz_qual_matrix(self) + 32 * (*((int16_t *)&qxv)); \
+        int8_t const *qual_mat = dz_qual_matrix(self) + 32 * _mm_extract_epi16(qxv, 0); \
         sc = _mm_cvtepi8_epi16(_dz_shuffle_score(qual_mat, sxv)); \
     } else { \
         /* combine the qual and sequence indexes */ \
