@@ -76,7 +76,7 @@ dz_destroy(dz);
 * A negative length makes `dz_pack_query` and `dz_extend` read the query or the target sequence backwards from the given end pointer, complemented for nucleotides.
 * `dz_asym_init` takes separate insertion and deletion penalties.
 
-See `example.c`, `example.2bit.c`, and `example.protein.c` for complete programs.
+See `examples/ascii.c`, `examples/2bit.c`, and `examples/protein.c` for complete programs.
 
 ## Options
 
