@@ -1050,8 +1050,8 @@ void *dz_mem_stream_right_alloc(
 
 #define _extend_xdrop() { \
     first_drop = w.fr.epos; \
-    f = _mm_subs_epu16(f, gev8); \
-    s = _mm_subs_epu16(s, gev8); \
+    f = _mm_subs_epu16(_mm_max_epu16(f, _mm_subs_epu16(s, giv)), gev8); \
+    s = f; \
 }
 
 /* we xdropped a contiguous block of vectors at the end of this column */

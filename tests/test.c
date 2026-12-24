@@ -609,6 +609,33 @@ static void test_extend_xdrop_cell(void) {
 	dz_destroy(dz);
 }
 
+/* the vertical gap below the band pays the gap open; 10 without it, over the optimum 8 */
+static void test_extend_xdrop_ext_gap_open(void) {
+	static int8_t const score_matrix[16] = {
+		2, -2, -2, -2, -2, 2, -2, -2, -2, -2, 2, -2, -2, -2, -2, 2
+	};
+	struct dz_s *dz = dz_init(score_matrix, 8, 1);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("AAGGTTGTAAGTCGTTGGTAA", "\x0\x0\x2\x2\x3\x3\x2\x3\x0\x0\x2\x3\x1\x2\x3\x3\x2\x2\x3\x0\x0", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		21);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 2);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("AGGGTTCTGGTAA", "\x0\x2\x2\x2\x3\x3\x1\x3\x2\x2\x3\x0\x0", ""), 13, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 8);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 8);
+	assert(aln->ref_length == 6 && aln->query_length == 6 && aln->path_length == 6);
+	assert(strcmp((char const *)aln->path, "\x02\x01\x02\x02\x02\x02") == 0);
+
+	dz_destroy(dz);
+}
+
 #ifdef DZ_SYMMETRIC_XDROP
 /* the score does not change when the query and the reference are swapped */
 static void test_extend_xdrop_symmetric(void) {
@@ -753,6 +780,7 @@ int main(void)
 	test_extend_query_tail();
 	test_extend_long_ins();
 	test_extend_xdrop_cell();
+	test_extend_xdrop_ext_gap_open();
 #ifdef DZ_SYMMETRIC_XDROP
 	test_extend_xdrop_symmetric();
 #endif
