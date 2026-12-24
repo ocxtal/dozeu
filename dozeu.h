@@ -1700,6 +1700,11 @@ struct dz_query_s *dz_pack_query_reverse(
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_query_s *q = _init_query();
 
+    /* dz_pair_eq reads q->q in the packed order */
+    char *rq = (char *)dz_mem_malloc(dz_mem(self), qlen);
+    for(size_t i = 0; i < qlen; i++) { rq[i] = query[qlen - 1 - i]; }
+    q->q = rq;
+
     static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
         15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
     };

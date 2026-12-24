@@ -762,6 +762,12 @@ static void test_extend_reverse_query(void) {
 	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, "MATLVQTGKA", 10, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 47);
 
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 47);
+	assert(aln->ref_length == 10 && aln->query_length == 10 && aln->path_length == 10);
+	assert(aln->match_count == 10 && aln->mismatch_count == 0);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02") == 0);
+
 	dz_destroy(dz);
 }
 #endif
