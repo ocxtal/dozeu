@@ -77,6 +77,10 @@ extern "C" {
 #ifndef dz_cmp_max
 #  define dz_cmp_max(x, y)          ( (x) > (y) )
 #endif
+/* scoring parameters and internal consistency */
+#ifndef dz_assert
+#  define dz_assert(expr)           assert(expr)
+#endif
 
 #define DZ_NUM_QUAL_SCORES          ( 64 )
 #define DZ_QUAL_MATRIX_SIZE         ( 16 * DZ_NUM_QUAL_SCORES )
@@ -95,7 +99,6 @@ extern "C" {
 #define dz_pp_cat_intl(x, y)        x##y
 #define dz_pp_cat(x, y)             dz_pp_cat_intl(x, y)
 #define dz_static_assert(expr)      typedef char dz_pp_cat(_st_, __LINE__)[(expr) ? 1 : -1]
-#define dz_trap()                   { *((volatile uint8_t *)NULL); }
 
 #define dz_print_error(fmt, ...) { \
     fprintf(stderr, "[%s: %s(%d)] " fmt "%s\n", __FILE__, __func__, __LINE__, __VA_ARGS__); \
@@ -107,8 +110,10 @@ extern "C" {
 #else
 #  define debug(...)                ;
 #endif
-#define dz_die(...)                 { dz_print_error(__VA_ARGS__, ""); exit(1); }
-#define dz_error                    dz_die
+/* called when memory allocation fails; must not return */
+#ifndef dz_die
+#  define dz_die(...)               { dz_print_error(__VA_ARGS__, ""); exit(1); }
+#endif
 
 /* vectorize */
 #define __dz_vectorize              /* follow the compiler options */
@@ -375,8 +380,7 @@ void *dz_malloc(
     /* roundup to align boundary, add margin at the head and forefront */
     size = dz_roundup(size, DZ_MEM_ALIGN_SIZE);
     if(posix_memalign(&ptr, DZ_MEM_ALIGN_SIZE, size + 2 * DZ_MEM_MARGIN_SIZE) != 0) {
-        debug("posix_memalign failed");
-        dz_trap(); return(NULL);
+        dz_die("Allocation of %zu bytes failed", size);
     }
     debug("posix_memalign(%p), size(%zu)", ptr, size);
     return((void *)((uint8_t *)ptr + DZ_MEM_MARGIN_SIZE));
@@ -414,8 +418,6 @@ void dz_mem_flush(
  *
  * The arena will initially have space for internal allocation structures, and
  * at least the given number of bytes of user data.
- *
- * If allocation fails, NULL is returned.
  */
 static __dz_force_inline
 struct dz_mem_s *dz_mem_init(
@@ -423,10 +425,6 @@ struct dz_mem_s *dz_mem_init(
 {
     size = dz_max2(DZ_MEM_INIT_SIZE, sizeof(struct dz_mem_s) + dz_roundup(size, DZ_MEM_ALIGN_SIZE));
     struct dz_mem_s *mem = (struct dz_mem_s *)dz_malloc(size);
-    if(mem == NULL) {
-        debug("failed to malloc memory");
-        return(NULL);
-    }
 
     /* init mem object then stack pointers */
     mem->blk = (struct dz_mem_block_s){ .next = NULL, .size = size };
@@ -462,11 +460,9 @@ void dz_mem_destroy(
  *
  * Handles creating new blocks for the arena, or replacing old blocks that are
  * not large enough.
- *
- * Returns 0 on success, and 1 if memory could not be allocated.
  */
 static __dz_force_inline
-uint64_t dz_mem_add_stack(
+void dz_mem_add_stack(
     struct dz_mem_s *mem,
     size_t size)
 {
@@ -491,7 +487,6 @@ uint64_t dz_mem_add_stack(
         );
         struct dz_mem_block_s *blk = (struct dz_mem_block_s *)dz_malloc(size);
         debug("malloc called, blk(%p)", blk);
-        if(blk == NULL) { return(1); }
 
         /* link new node to the forefront of the current chain */
         mem->stack.curr->next = blk;
@@ -504,7 +499,7 @@ uint64_t dz_mem_add_stack(
     mem->stack.curr = mem->stack.curr->next;
     mem->stack.top = (uint8_t *)dz_roundup((uintptr_t)(mem->stack.curr + 1), DZ_MEM_ALIGN_SIZE);
     mem->stack.end = (uint8_t *)mem->stack.curr + mem->stack.curr->size;     /* dz_malloc leaves the margin past the end */
-    return(0);
+    return;
 }
 
 /*
@@ -524,8 +519,6 @@ void dz_mem_log_stack(
 
 /*
  * Allocate memory from an arena.
- *
- * Returns NULL if memory could not be allocated.
  */
 static __dz_force_inline
 void *dz_mem_malloc(
@@ -541,13 +534,7 @@ void *dz_mem_malloc(
      */
     size = dz_roundup(size, sizeof(__m128i));
 
-    if(dz_mem_stack_rem(mem) < size) {
-        if(dz_mem_add_stack(mem, size)) {
-            /* Report a failed allocation. */
-            dz_die("Allocation of %zu bytes failed", size);
-            return NULL;
-        }
-    }
+    if(dz_mem_stack_rem(mem) < size) { dz_mem_add_stack(mem, size); }
     void *ptr = (void *)mem->stack.top;
     mem->stack.top += size;
     return(ptr);
@@ -555,25 +542,17 @@ void *dz_mem_malloc(
 
 /*
  * Prepare a contiguous run of memory from an arena.
- *
- * Returns 0 if successful, and 1 on failure.
  */
 static __dz_force_inline
-uint64_t dz_mem_stream_reserve(
+void dz_mem_stream_reserve(
     struct dz_mem_s *mem,
     size_t size)
 {
     debug("Reserve %zu bytes for stream", size);
     mem->stack.reservation_remaining = size;
     /* We cheat and just use a whole block as a run. */
-    if(dz_likely(dz_mem_stack_rem(mem) < size)) {
-        if(dz_mem_add_stack(mem, size)) {
-            dz_error("Could not reserve %zu bytes", size);
-            return 1;
-        }
-        return 0;
-    }
-    return 0;
+    if(dz_likely(dz_mem_stack_rem(mem) < size)) { dz_mem_add_stack(mem, size); }
+    return;
 }
 
 /*
@@ -588,29 +567,16 @@ uint64_t dz_mem_stream_remaining(
 
 /*
  * Begin an allocation of up to the given number of bytes from the current
- * stream reservation.
- *
- * Returns a pointer to them, or NULL if they do not fit.
+ * stream reservation. They must fit, and no other allocation may be active.
  */
 static __dz_force_inline
 void *dz_mem_stream_alloc_begin(
     struct dz_mem_s *mem,
     size_t size)
 {
-    if(dz_mem_stack_rem(mem) < size || mem->stack.being_allocated != 0) {
-        if(dz_mem_stack_rem(mem) < size) {
-            dz_error("Asked to allocate %zu bytes, but only %zu bytes remain on stack", size, dz_mem_stack_rem(mem));
-        } else if(mem->stack.being_allocated != 0) {
-            dz_error("Asked to allocate %zu bytes, but another allocaton of %" PRIu64 " bytes is already in progress",
-                size, mem->stack.being_allocated);
-        }
-        return NULL;
-    }
-    if(mem->stack.reservation_remaining < size) {
-        dz_error("Asked to allocate %zu bytes, but only %" PRIu64 " bytes remain in reservation",
-            size, mem->stack.reservation_remaining);
-        return NULL;
-    }
+    dz_assert(dz_mem_stack_rem(mem) >= size);
+    dz_assert(mem->stack.being_allocated == 0);
+    dz_assert(mem->stack.reservation_remaining >= size);
     void *ptr = (void *)mem->stack.top;
     debug("Begin allocating %zu bytes (%p) from %" PRIu64 " in reservation",
         size, ptr, mem->stack.reservation_remaining);
@@ -620,47 +586,34 @@ void *dz_mem_stream_alloc_begin(
 }
 
 /*
- * Get the start address of the active allocation.
- *
- * Returns NULL if no allocation is active.
+ * Get the start address of the active allocation, which must exist.
  */
 static __dz_force_inline
 void *dz_mem_stream_alloc_current(
     struct dz_mem_s *mem)
 {
-    if(mem->stack.being_allocated == 0) {
-        dz_error("Nothing currently being allocated");
-        return NULL;
-    }
+    dz_assert(mem->stack.being_allocated != 0);
     return (void *)mem->stack.top;
 }
 
 /*
  * End an active allocation, having used the given number of bytes.
- *
- * Returns 0 on success, or 1 if too many bytes were used.
  */
 static __dz_force_inline
-uint64_t dz_mem_stream_alloc_end(
+void dz_mem_stream_alloc_end(
     struct dz_mem_s *mem,
     size_t size)
 {
     debug("Finish allocating %zu bytes (%p)", size, mem->stack.top);
-    if(size > mem->stack.being_allocated) {
-        /* Too much memory was used vs. what we set aside for the stream. */
-        debug("That was too many");
-        return 1;
-    }
+    dz_assert(size <= mem->stack.being_allocated);
     mem->stack.top += size;
     mem->stack.being_allocated = 0;
     mem->stack.reservation_remaining -= size;
-    return 0;
+    return;
 }
 
 /*
  * Allocate the given number of bytes from the current stream reservation.
- *
- * Returns a pointer to them, or NULL if they do not fit.
  */
 static __dz_force_inline
 void *dz_mem_stream_alloc(
@@ -669,18 +622,13 @@ void *dz_mem_stream_alloc(
 {
     /* TODO: Optimize instead of using the async primitives. */
     void *ptr = dz_mem_stream_alloc_begin(mem, size);
-    if(dz_mem_stream_alloc_end(mem, size)) {
-        debug("Stream alloc failed");
-        ptr = NULL;
-    }
+    dz_mem_stream_alloc_end(mem, size);
     return ptr;
 }
 
 /*
  * Allocate the given number of items of the given size from the current
  * reservation, right-justified, in a block aligned to the given alignemnt.
- *
- * Returns a pointer to them, or NULL if they do not fit.
  */
 static __dz_force_inline
 void *dz_mem_stream_right_alloc(
@@ -693,10 +641,6 @@ void *dz_mem_stream_right_alloc(
     size_t alloc_size = dz_roundup(data_size, alignment);
 
     void *ptr = dz_mem_stream_alloc(mem, alloc_size);
-    if(ptr == NULL) {
-        debug("Stream right alloc failed");
-        return ptr;
-    }
     void *right_aligned_ptr = (void *)((uint8_t *)ptr + (alloc_size - data_size));
     debug("Allocated %zu items of %zu bytes each padded to %zu: block %p and right-aligned array %p",
         items, size, alignment, ptr, right_aligned_ptr);
@@ -1175,7 +1119,7 @@ void *dz_mem_stream_right_alloc(
 #endif
 
 #define _assert_scores(_mat, _size) { \
-    for(size_t i = 0; i < (_size); i++) { assert(_mat[i] >= -DZ_SCORE_OFS && _mat[i] < DZ_SCORE_OFS); } \
+    for(size_t i = 0; i < (_size); i++) { dz_assert(_mat[i] >= -DZ_SCORE_OFS && _mat[i] < DZ_SCORE_OFS); } \
 }
 
 #define _gap_score(_len)            ( dz_add_ofs(-(gap_open + (_len) * gap_extend)) )
@@ -1195,8 +1139,8 @@ struct dz_s *_dz(init_intl)(
     uint16_t del_open,
     uint16_t del_extend)
 {
-    assert(gap_open > 0 && gap_extend > 0 && del_open > 0 && del_extend > 0);
-    assert(gap_extend <= DZ_CELL_REBASE_MAX / 8);
+    dz_assert(gap_open > 0 && gap_extend > 0 && del_open > 0 && del_extend > 0);
+    dz_assert(gap_extend <= DZ_CELL_REBASE_MAX / 8);
     /* scores must fit in int8 with DZ_SCORE_OFS added */
 #ifdef DZ_PROTEIN
     _assert_scores(score_matrix, DZ_MAT_SIZE * DZ_MAT_SIZE);
@@ -1208,10 +1152,6 @@ struct dz_s *_dz(init_intl)(
 #endif
 
     struct dz_mem_s *mem = dz_mem_init(DZ_MEM_INIT_SIZE);
-    if(mem == NULL) {
-        debug("failed to malloc memory");
-        return(NULL);
-    }
 
     /* dz_s, its matrix data, and the terminal cap are placed contiguously */
     size_t self_and_matrix_size = _calc_context_size();
@@ -1317,8 +1257,8 @@ struct dz_alignment_init_s dz_align_init(
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
 
-    assert(max_gap_len > 0);
-    assert(
+    dz_assert(max_gap_len > 0);
+    dz_assert(
         dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX
     );
     int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
@@ -1436,27 +1376,20 @@ void _dz(flush)(
     dz_mem_stream_reserve(dz_mem(self), self_and_matrix_size + cap_size);
 
     struct dz_s *new_self = (struct dz_s *)dz_mem_stream_alloc(dz_mem(self), self_and_matrix_size);
-    if(new_self != self) {
-        dz_error("Lost ourself when resetting memory arena! We should be at %p but actually re-allocated at %p!",
-            self, new_self);
-    }
+    dz_assert(new_self == self);
+    dz_unused(new_self);
     /*
      * Re-allocate the head cap (with no forefronts and no writing).
      * TODO: Must match the behavior of _init_cap
      */
-    if(dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s)) == NULL) {
-        dz_error("Could not re-allocate cap after self and matrix!");
-    }
+    dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s));
 
     /*
      * Now all the stack fields should be right, in particular stack.curr and
      * stack.end, which are now in the block we had to go to to fit all this,
      * if DZ_MEM_INIT_SIZE was too small.
      */
-    if(dz_mem(self)->stack.top != dz_mem(self)->stack.dz_flush_top) {
-        dz_error("Could not recreate post-init state when flushing! Stack top should be %p but is actually %p!",
-            dz_mem(self)->stack.dz_flush_top, dz_mem(self)->stack.top);
-    }
+    dz_assert(dz_mem(self)->stack.top == dz_mem(self)->stack.dz_flush_top);
     return;
 }
 
@@ -1469,7 +1402,16 @@ void _dz(flush)(
 #define _load_forward(_p)           ( _mm_loadu_si128((__m128i const *)&(_p)[i]) )
 #define _load_reverse(_p)           ( _mm_loadu_si128((__m128i const *)&(_p)[qlen - 16 - i]) )
 
-/* packed sequence object is allocated inside the context so freed by dz_flush */
+#ifdef DZ_QUAL_ADJ
+#define _has_query()                ( qlen == 0 || (query != NULL && qual != NULL) )
+#else
+#define _has_query()                ( qlen == 0 || query != NULL )
+#endif
+
+/*
+ * packed sequence object is allocated inside the context so freed by dz_flush.
+ * The packers return NULL if the query (or the qualities) is NULL and qlen is not zero.
+ */
 #ifndef DZ_PROTEIN
 
 /* _vec and _cell are evaluated at i, and shifted by one to make room for a base */
@@ -1539,6 +1481,7 @@ struct dz_query_s *_dz(pack_query_forward)(
     _bonus_arg(int8_t full_length_bonus)
     size_t qlen)
 {
+    if(!_has_query()) { return(NULL); }
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     size_t pack_size = dz_roundup(qlen + 1, sizeof(__m128i));
     struct dz_query_s *q = _init_query(pack_size);
@@ -1588,6 +1531,7 @@ struct dz_query_s *_dz(pack_query_reverse)(
     _bonus_arg(int8_t full_length_bonus)
     size_t qlen)
 {
+    if(!_has_query()) { return(NULL); }
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     size_t pack_size = dz_roundup(qlen + 1, sizeof(__m128i));
     struct dz_query_s *q = _init_query(pack_size);
@@ -1667,6 +1611,7 @@ struct dz_query_s *dz_pack_query_forward(
     _bonus_arg(int8_t full_length_bonus)
     size_t qlen)
 {
+    if(!_has_query()) { return(NULL); }
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_query_s *q = _init_query();
 
@@ -1697,6 +1642,7 @@ struct dz_query_s *dz_pack_query_reverse(
     _bonus_arg(int8_t full_length_bonus)
     size_t qlen)
 {
+    if(!_has_query()) { return(NULL); }
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_query_s *q = _init_query();
 
@@ -1738,6 +1684,7 @@ struct dz_query_s *_dz(pack_query)(
     _bonus_arg(int8_t full_length_bonus)
     int64_t qlen)
 {
+    if(!_has_query()) { return(NULL); }     /* before the offset is added */
     if(qlen >= 0) {
         return(_dz(pack_query_forward)(
             self, query, _qual_arg(qual) _bonus_arg(full_length_bonus) (size_t)qlen
@@ -1758,8 +1705,11 @@ struct dz_forefront_s const *_dz(extend_intl)(
     uint16_t init_s)
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
-    assert(xt <= INT16_MAX);
-    if(n_forefronts == 0) { return(NULL); }                         /* invalid */
+    dz_assert(xt <= INT16_MAX);
+    if(query == NULL || forefronts == NULL || n_forefronts == 0 || (ref == NULL && rlen != 0)) { return(NULL); }
+    for(size_t i = 0; i < n_forefronts; i++) {
+        if(forefronts[i] == NULL) { return(NULL); }
+    }
     if(rlen == 0 && n_forefronts == 1) { return(forefronts[0]); }   /* no need to merge incoming vectors */
 
 #ifdef DZ_NUCL_ASCII
@@ -1912,6 +1862,9 @@ struct dz_forefront_s const *_dz(extend_intl)(
  * dz_extend for semi-global alignment (head gaps are penalized for the both directions),
  * and dz_scan for searching anchor (head gap is only penalized for the query side).
  *
+ * They return NULL if n_forefronts is zero, or if the query, the reference, or any of the forefronts is NULL. The
+ * reference can be NULL when rlen is zero.
+ *
  * NOTE: DZ_N_AS_UNMATCHING_BASE is not recommended when dz_scan is used
  */
 static __dz_vectorize
@@ -1938,10 +1891,16 @@ struct dz_forefront_s const *_dz(scan)(
 
 #ifndef DZ_INCLUDE_ONCE
 
+/*
+ * Position of the max. When the forefront does not have the end of a path (see dz_trace), rpos is rlen and qpos is
+ * zero. Both are zero when the forefront is NULL. qpos is always positive otherwise.
+ */
 static __dz_vectorize
 int64_t dz_calc_max_rpos(
     struct dz_forefront_s const *forefront)
 {
+    if(forefront == NULL) { return(0); }
+    if(forefront->mcap == NULL) { return((int64_t)forefront->rlen); }
     struct dz_cap_s const *pcap = forefront->mcap;
     int32_t rpos = (pcap == dz_ccap(forefront)) ? 0 : pcap->rrem;
     return((int64_t)rpos);
@@ -1951,6 +1910,7 @@ static __dz_vectorize
 uint64_t dz_calc_max_qpos(
     struct dz_forefront_s const *forefront)
 {
+    if(forefront == NULL || forefront->mcap == NULL) { return(0); }
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_cap_s const *pcap = forefront->mcap;
     __m128i const maxv = _mm_set1_epi16(dz_add_ofs(forefront->inc));
@@ -1976,14 +1936,7 @@ static __dz_vectorize
 uint64_t dz_calc_max_pos(
     struct dz_forefront_s const *forefront)
 {
-    struct dz_cap_s const *pcap = forefront->mcap;
-    if(pcap == NULL) {      /* is root */
-        debug("pcap == NULL, rlen(%d)", (int32_t)forefront->rlen);
-        return(((uint64_t)forefront->rlen)<<32);
-    }
-    debug("forefront(%p), pcap(%p), rrem(%d), rlen(%d)",
-        forefront, pcap, (int32_t)pcap->rrem, (int32_t)forefront->rlen);
-    return((dz_calc_max_rpos(forefront)<<32) | dz_calc_max_qpos(forefront));
+    return(((uint64_t)dz_calc_max_rpos(forefront)<<32) | dz_calc_max_qpos(forefront));
 }
 
 #endif /* DZ_INCLUDE_ONCE */
@@ -2059,13 +2012,17 @@ uint64_t dz_calc_max_pos(
         (score == (_s(s, pcap, idx - 1) + _dz(pair_score)(self, query, rch, idx)))); \
 }
 
+/*
+ * Pass the forefront that gave the max. Returns NULL if it does not have the end of a positive-scoring path; the max
+ * is zero, or was inherited from an incoming forefront. Also returns NULL if the forefront is NULL.
+ */
 static __dz_vectorize
 struct dz_alignment_s *_dz(trace)(
     struct dz_s *self,
     struct dz_forefront_s const *forefront)
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
-    if(forefront->mcap == NULL) { debug("mcap is null"); return(NULL); }
+    if(forefront == NULL || forefront->mcap == NULL) { return(NULL); }
     uint64_t idx = dz_calc_max_qpos(forefront);
     uint64_t ref_length = 0, query_length = idx;
 
@@ -2126,7 +2083,8 @@ struct dz_alignment_s *_dz(trace)(
         }
         /* dz_scan alignment starting at the top cell of this column; this column is not a part of the alignment */
         if(idx == 0) { ref_length--; span = span_head; goto _trace_head; }
-        dz_trap();
+        dz_assert(!"traceback lost the path");
+        abort();        /* never loop here even if dz_assert is disabled */
     }
 _trace_tail:;
     /* the root column is a vertical gap from the origin */
@@ -2137,8 +2095,8 @@ _trace_head:;
     /* finish alignment object */
     uint32_t span_length = span_base - span, path_length = path_base - path;
 
-    assert((uintptr_t)(aln + 1) <= (uintptr_t)span);
-    assert((uintptr_t)(&span[span_length + 1]) <= (uintptr_t)path);
+    dz_assert((uintptr_t)(aln + 1) <= (uintptr_t)span);
+    dz_assert((uintptr_t)(&span[span_length + 1]) <= (uintptr_t)path);
 
     aln->span = span;
     aln->path = path;
@@ -2162,6 +2120,7 @@ _trace_head:;
     return(aln);
 }
 
+#undef _has_query
 #undef _calc_max_slice_size
 #undef _calc_next_size
 #undef _init_cap
