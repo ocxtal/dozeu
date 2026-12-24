@@ -727,13 +727,14 @@ void *dz_mem_stream_right_alloc(
 
 #endif // DZ_INCLUDE_ONCE
 
-/**
- * vector update macros
+/*
+ * DP macros; these are not functions so that the entire DP is optimized as a unit.
+ * The constant vectors are loaded at the head of dz_extend_intl.
  */
 
 #define _calc_max_slice_size(_sp, _ep) ({ \
     size_t max_slice_size = (((_ep) - (_sp)) * sizeof(struct dz_swgv_s)); \
-    debug("sp(%zu), ep(%zu), max_slice_size(%zu)", (size_t) (_sp), (size_t) (_ep), max_slice_size); \
+    debug("sp(%zu), ep(%zu), max_slice_size(%zu)", (size_t)(_sp), (size_t)(_ep), max_slice_size); \
     max_slice_size; \
 })
 /*
@@ -750,7 +751,10 @@ void *dz_mem_stream_right_alloc(
     size_t head_cap_size = sizeof(struct dz_head_s); \
     size_t end_cap_size = sizeof(struct dz_forefront_s); \
     size_t next_req = forefront_arr_size + head_cap_size + est_column_size + end_cap_size; \
-    debug("sp(%zu), ep(%zu), nt(%zu), forefront_arr_size(%zu), head_cap_size(%zu), est_column_size(%zu), end_cap_size(%zu), next_req(%zu)", (size_t) (_sp), (size_t) (_ep), (size_t) (_nt), forefront_arr_size, head_cap_size, est_column_size, end_cap_size, next_req); \
+    debug("sp(%zu), ep(%zu), nt(%zu), forefront_arr_size(%zu), head_cap_size(%zu), est_column_size(%zu), " \
+        "end_cap_size(%zu), next_req(%zu)", \
+        (size_t)(_sp), (size_t)(_ep), (size_t)(_nt), forefront_arr_size, head_cap_size, est_column_size, \
+        end_cap_size, next_req); \
     next_req; \
 })
 /*
@@ -761,19 +765,31 @@ void *dz_mem_stream_right_alloc(
  */
 #define _init_cap(_adj, _rch, _forefronts, _n_forefronts) ({ \
     /* push forefront pointers */ \
-    size_t forefront_arr_size = dz_roundup(sizeof(struct dz_forefront_s *) * (_n_forefronts), sizeof(__m128i)); \
-    struct dz_forefront_s const **dst = (struct dz_forefront_s const **)(dz_mem_stream_right_alloc(dz_mem(self), (int64_t)(_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i))); \
+    struct dz_forefront_s const **dst = (struct dz_forefront_s const **)dz_mem_stream_right_alloc( \
+        dz_mem(self), (int64_t)(_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i)); \
     struct dz_forefront_s const **src = (struct dz_forefront_s const **)(_forefronts); \
     for(size_t i = 0; i < (_n_forefronts); i++) { dst[i] = src[i]; } \
     /* push head-cap info */ \
-    struct dz_head_s *_head = (struct dz_head_s *)(dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s))); \
-    (_head)->r.spos = (_adj);                   /* save merging adjustment */ \
-    (_head)->r.epos = 0;                        /* head marked as zero */ \
-    (_head)->rch = (_rch);                      /* rch for the first column */ \
-    (_head)->n_forefronts = (_n_forefronts);    /* record n_forefronts */ \
-    (_head)->fr.spos = 0; (_head)->fr.epos = 0; /* a head caps no column, so it carries no forward range */ \
+    struct dz_head_s *_head = (struct dz_head_s *)dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s)); \
+    _head->r.spos = (_adj);                     /* save merging adjustment */ \
+    _head->r.epos = 0;                          /* head marked as zero */ \
+    _head->rch = (_rch);                        /* rch for the first column */ \
+    _head->n_forefronts = (_n_forefronts); \
+    _head->fr.spos = 0; _head->fr.epos = 0;     /* a head caps no column, so it carries no forward range */ \
     debug("create head cap(%p), n_forefronts(%" PRIu64 ")", _head, (uint64_t)(_n_forefronts)); \
     dz_cap(_head); \
+})
+#define _push_cap(_rch, _rlen) ({ \
+    struct dz_cap_s *_cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
+    dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_cap_s)); \
+    _cap->rch = (_rch);                         /* record rch for the next column */ \
+    _cap->rrem = (_rlen);                       /* record rlen for use in traceback */ \
+    _cap; \
+})
+#define _begin_slice(_spos, _epos) ({ \
+    struct dz_swgv_s *slice_data = dz_swgv( \
+        dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size(_spos, _epos))); \
+    slice_data - (_spos); \
 })
 /*
  * Reserve space for the forefront pointers, head cap, and column vector, in
@@ -783,84 +799,71 @@ void *dz_mem_stream_right_alloc(
  * corresponds to the column vector.
  *
  * The returned pointer must be passed to _end_column() before _begin_column()
- * can be called. The final column's slice array address must be passed to
- * _end_matrix() before the arena can be used again for something else.
+ * can be called. _end_matrix() must be called before the arena can be used
+ * again for something else.
  */
 #define _begin_column_head(_spos, _epos, _adj, _forefronts, _n_forefronts) ({ \
     debug("Beginning column head"); \
-    /* calculate sizes */ \
     size_t next_req = _calc_next_size(_spos, _epos, _n_forefronts); \
-    /* reserve stream of memory to push onto */  \
     dz_mem_stream_reserve(dz_mem(self), next_req); \
-    /* push head-cap */ \
-    struct dz_cap_s *cap = _init_cap(_adj, 0xff, _forefronts, _n_forefronts); \
-    /* start array slice allocation */ \
-    struct dz_swgv_s *slice_data = dz_swgv(dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size(_spos, _epos))); \
-    /* return array pointer */ \
-    slice_data - (_spos); \
+    _init_cap(_adj, 0xff, _forefronts, _n_forefronts); \
+    _begin_slice(_spos, _epos); \
 })
-
+/*
+ * Create an internal bridge: a head pointing to the previous column's cap as if
+ * it were a forefront, followed by a copy of the previous column shifted by _adj.
+ * _pdp and _cap are updated to the copy.
+ */
+#define _init_bridge(_w, _pdp, _cap, _rch, _rlen, _adj, _next_req) { \
+    debug("create internal bridge, adj(%d)", (int)(_adj)); \
+    size_t next_req_split = _calc_next_size((_w).fr.spos, (_w).fr.epos, 1) + (_next_req); \
+    dz_mem_stream_reserve(dz_mem(self), next_req_split); \
+    struct dz_cap_s *bcap = (_cap); \
+    _init_cap(0, _rch, &bcap, 1); \
+    struct dz_swgv_s *ccp = _begin_slice((_w).fr.spos, (_w).fr.epos); \
+    __m128i const adjv = _mm_set1_epi16(_adj); \
+    for(uint64_t p = (_w).fr.spos; p < (_w).fr.epos; p++) { \
+        __m128i const e = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].e), adjv); \
+        __m128i const f = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].f), adjv); \
+        __m128i const s = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].s), adjv); \
+        _store_vector(&ccp[p]); \
+        _store_tmax(&ccp[p], _mm_max_epu16(_mm_subs_epu16(_mm_load_si128(&(_pdp)[p].t), adjv), tminv)); \
+    } \
+    _end_column((_w).fr.spos, (_w).fr.epos, (_w).fr); \
+    (_cap) = _push_cap(_rch, _rlen); \
+    if((_w).mcap == bcap) { (_w).mcap = (_cap); }   /* the copy holds the max in the shifted base */ \
+    (_pdp) = ccp; \
+}
 /*
  * Fill in a terminating cap for the most recent column passed to _end_column,
- * using the range information in the current active allocation.
- * Either immediately after it or in a new contiguous run of memory, reserve
- * space for a new column. If the new column is not immediately after the old
- * column, copy a (fake?) version of the old column's cap to be before it.
+ * and reserve space for a new column, either immediately after it or in a new
+ * contiguous run of memory led by an internal bridge.
  *
  * Return the slice array address, for which the _spos to _epos range
  * corresponds to the column vector.
  *
- * The returned pointer must be passed to _end_column() before another column
- * can be begun, and the last column must be passed to _end_matrix() before the
- * arena can be used again.
+ * _end_column() must be called before another column can be begun, and
+ * _end_matrix() before the arena can be used again.
  */
 #define _begin_column(_w, _pdp, _rch, _rlen, _adj, _ext) ({ \
     debug("Beginning column"); \
-    /* push cap info */ \
-    struct dz_cap_s *cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
-    dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_cap_s)); \
-    cap->rch = (_rch);                          /* record rch for the next column */ \
-    cap->rrem = (_rlen);                        /* record rlen for use in traceback */ \
+    struct dz_cap_s *cap = _push_cap(_rch, _rlen); \
     /* calculate size of next column if it is here, plus _ext vectors below the band */ \
     size_t next_req_here = _calc_next_size((_w).fr.spos, (_w).fr.epos + (_ext), 0); \
     /* the current block usually has room for the next column; extend the reservation in place */ \
-    if(dz_likely(dz_mem_stack_rem(dz_mem(self)) >= next_req_here)) { dz_mem(self)->stack.reservation_remaining = next_req_here; } \
-    if(dz_unlikely(dz_mem_stream_remaining(dz_mem(self)) < next_req_here || (_adj) != 0)) { \
-        /* \
-         * Next column will not fit here, or the scores are rebased by _adj. Create an internal bridge: a head pointing \
-         * to the previous column's cap as if it were a forefront, followed by a copy of the previous column shifted by _adj. \
-         */ \
-        debug("create internal bridge, adj(%d)", (int)(_adj)); \
-        size_t next_req_split = _calc_next_size((_w).fr.spos, (_w).fr.epos, 1) + next_req_here; \
-        dz_mem_stream_reserve(dz_mem(self), next_req_split); \
-        struct dz_cap_s *bcap = cap; \
-        _init_cap(0, _rch, &bcap, 1); \
-        struct dz_swgv_s *ccp = dz_swgv(dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size((_w).fr.spos, (_w).fr.epos))) - (_w).fr.spos; \
-        __m128i const adjv = _mm_set1_epi16(_adj); \
-        for(uint64_t p = (_w).fr.spos; p < (_w).fr.epos; p++) { \
-            __m128i const e = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].e), adjv); \
-            __m128i const f = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].f), adjv); \
-            __m128i const s = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].s), adjv); \
-            _store_vector(&ccp[p]); \
-            _store_tmax(&ccp[p], _mm_max_epu16(_mm_subs_epu16(_mm_load_si128(&(_pdp)[p].t), adjv), tminv)); \
-        } \
-        _end_column(ccp, (_w).fr.spos, (_w).fr.epos, (_w).fr); \
-        cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
-        dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_cap_s)); \
-        cap->rch = (_rch); \
-        cap->rrem = (_rlen); \
-        if((_w).mcap == bcap) { (_w).mcap = cap; }  /* the copy holds the max in the shifted base */ \
-        (_pdp) = ccp; \
+    if(dz_likely(dz_mem_stack_rem(dz_mem(self)) >= next_req_here)) { \
+        dz_mem(self)->stack.reservation_remaining = next_req_here; \
     } \
-    debug("create column(%p), [%u, %u), span(%u), rrem(%" PRId64 "), max(%d), inc(%d)", cap, (_w).fr.spos, (_w).fr.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, (_w).inc); \
-    /* start array slice allocation */ \
-    struct dz_swgv_s *slice_data = dz_swgv(dz_mem_stream_alloc_begin(dz_mem(self), _calc_max_slice_size((_w).fr.spos, (_w).fr.epos + (_ext)))); \
-    /* return array pointer */ \
-    slice_data - (_w).fr.spos; \
+    /* next column will not fit here, or the scores are rebased by _adj */ \
+    if(dz_unlikely(dz_mem_stream_remaining(dz_mem(self)) < next_req_here || (_adj) != 0)) { \
+        _init_bridge(_w, _pdp, cap, _rch, _rlen, _adj, next_req_here); \
+    } \
+    debug("create column(%p), [%u, %u), span(%u), rrem(%" PRId64 "), max(%d), inc(%d)", \
+        cap, (_w).fr.spos, (_w).fr.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, (_w).inc); \
+    _begin_slice((_w).fr.spos, (_w).fr.epos + (_ext)); \
 })
 /*
- * Given the slice array address for a column begun with _begin_column() or
- * _begin_column_head(), finish the column.
+ * Finish the column begun with _begin_column() or _begin_column_head().
  *
  * Note that we have actually used the _spos to _epos part of the column's
  * vector, and save range data after that vector recording the range its slice
@@ -870,8 +873,7 @@ void *dz_mem_stream_right_alloc(
  * allocation, to be made into a cap by _begin_column() or into a forefront by
  * _end_matrix().
  */
- // adding forward range arg
-#define _end_column(_p, _spos, _epos, _fr) ({ \
+#define _end_column(_spos, _epos, _fr) ({ \
     debug("Ending column"); \
     /* finish the slice data allocation with what was actually used */ \
     dz_mem_stream_alloc_end(dz_mem(self), ((_epos) - (_spos)) * sizeof(struct dz_swgv_s)); \
@@ -881,20 +883,17 @@ void *dz_mem_stream_right_alloc(
     r->spos = (_spos); r->epos = (_epos); \
     /* the traceback needs the forward range as well as the retained one */ \
     dz_cap(r)->fr = (_fr); \
-    /* Return it as a cap */ \
     (struct dz_cap_s *)r; \
 })
 /*
- * Given the slice array address of the final column, which has been ended (so
- * its filled-in range is in an active forefront-sized allocation), turn that
- * filled-in range into a full forefront.
+ * Turn the filled-in range of the final column, which has been ended (so it is
+ * in an active forefront-sized allocation), into a full forefront.
  *
  * After calling this, no allocation will be active and no memory adjacency
  * relationships will need to be maintained.
  */
 #define _end_matrix(_wp, _rrem) ({ \
     debug("Ending matrix"); \
-    /* create forefront object */ \
     struct dz_forefront_s *forefront = dz_forefront(dz_mem_stream_alloc_current(dz_mem(self))); \
     dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_forefront_s)); \
     forefront->rid = (_wp)->rid; \
@@ -906,8 +905,9 @@ void *dz_mem_stream_right_alloc(
     forefront->inc = (_wp)->inc; \
     forefront->query = (_wp)->query; \
     forefront->mcap = (_wp)->mcap; \
-    debug("create forefront(%p), [%u, %u), [%u, %u), max(%d), inc(%d), rlen(%d), query(%p), rrem(%d)", forefront, (_wp)->r.spos, (_wp)->r.epos, (_wp)->fr.spos, (_wp)->fr.epos, (_wp)->max, (_wp)->inc, (int32_t)(_wp)->rlen, (_wp)->query, (int32_t)(_rrem)); \
-    /* return the forefront pointer */ \
+    debug("create forefront(%p), [%u, %u), [%u, %u), max(%d), inc(%d), rlen(%d), query(%p), rrem(%d)", \
+        forefront, (_wp)->r.spos, (_wp)->r.epos, (_wp)->fr.spos, (_wp)->fr.epos, \
+        (_wp)->max, (_wp)->inc, (int32_t)(_wp)->rlen, (_wp)->query, (int32_t)(_rrem)); \
     (struct dz_forefront_s const *)forefront; \
 })
 
@@ -1399,8 +1399,7 @@ struct dz_alignment_init_s dz_align_init(
     w.fr.epos = w.r.epos;
 
     /* done; create forefront object */
-    // additional fr arg
-    _end_column(dp, w.r.spos, w.r.epos, w.fr);
+    _end_column(w.r.spos, w.r.epos, w.fr);
 
     /* package forefront and xt, return */
     struct dz_alignment_init_s aln_init;
@@ -1986,7 +1985,7 @@ struct dz_forefront_s const *dz_extend_intl(
             _merge_tmax(cdp, forefronts[i], tdp, adjv);
         }
         w.r = w.fr;
-        _end_column(cdp, w.fr.spos, w.fr.epos, w.fr);
+        _end_column(w.fr.spos, w.fr.epos, w.fr);
         pdp = cdp;
     }
 
@@ -2037,7 +2036,7 @@ struct dz_forefront_s const *dz_extend_intl(
         }
         _trim_band();
         /* create cap object that contains [spos, epos) range (for use in the traceback routine), adding forward range since that is now used for traceback*/
-        struct dz_cap_s *cap = _end_column(cdp, w.r.spos, w.r.epos, w.fr);
+        struct dz_cap_s *cap = _end_column(w.r.spos, w.r.epos, w.fr);
         int32_t inc = _column_max();
         if(dz_cmp_max(inc, w.inc)) { w.inc = inc; w.mcap = cap; }/* update max; the actual score (absolute score accumulated from the origin) is expressed as max + inc; 2 x cmov */
         /* debug("update inc(%u), max(%u, %u, %p), cap(%p)", w.inc, w.max, w.max + w.inc, w.mcap, cap); */
