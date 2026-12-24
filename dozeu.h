@@ -1485,8 +1485,8 @@ void _dz(flush)(
     for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) { \
         (_dst)[(_ofs) + i + 1] = (_cell); \
     } \
-    for(size_t i = qlen, end = dz_roundup(qlen + 1, sizeof(__m128i)); i < end; i++) { \
-        (_dst)[(_ofs) + i + 1] = (_pad); \
+    for(size_t i = qlen + 1, end = dz_roundup(qlen + 1, sizeof(__m128i)); i < end; i++) { \
+        (_dst)[(_ofs) + i] = (_pad); \
     } \
 }
 
