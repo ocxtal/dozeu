@@ -403,7 +403,6 @@ void dz_mem_flush(
 {
     mem->stack.curr = &mem->blk;
     mem->stack.top = (uint8_t *)dz_roundup((uintptr_t)(mem + 1), DZ_MEM_ALIGN_SIZE);
-    /* TODO: DZ_MEM_MARGIN_SIZE is not subtracted here unlike dz_mem_add_stack, as dz_malloc adds the margin */
     mem->stack.end = (uint8_t *)mem + mem->blk.size;
     mem->stack.being_allocated = 0;
     mem->stack.reservation_remaining = 0;
@@ -504,7 +503,7 @@ uint64_t dz_mem_add_stack(
     /* follow a forward link and init stack pointers */
     mem->stack.curr = mem->stack.curr->next;
     mem->stack.top = (uint8_t *)dz_roundup((uintptr_t)(mem->stack.curr + 1), DZ_MEM_ALIGN_SIZE);
-    mem->stack.end = (uint8_t *)mem->stack.curr + mem->stack.curr->size - DZ_MEM_MARGIN_SIZE;
+    mem->stack.end = (uint8_t *)mem->stack.curr + mem->stack.curr->size;     /* dz_malloc leaves the margin past the end */
     return(0);
 }
 
