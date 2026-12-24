@@ -1040,7 +1040,7 @@ void *dz_mem_stream_right_alloc(
     if(dz_unlikely(_is_dropped())) {    /* mark _unlikely to move out of the core loop */ \
         /* drop either leading or trailing vector, skip the forefront extension when the forefront is clipped */ \
         pf = _mm_adds_epu16(_mm_shuffle_epi8(f, fbcv), giv);    /* do not open a gap from the dropped cells */ \
-        if((_p) == w.fr.spos) { w.fr.spos++; } else { first_drop = dz_min2((_p), first_drop); } \
+        if((_p) == w.fr.spos) { w.fr.spos++; pf = minv; } else { first_drop = dz_min2((_p), first_drop); } \
     } else { \
         first_drop = w.fr.epos;     /* reset the xdrop to indicate that any xdrops we found are not contiguous */ \
     } \
