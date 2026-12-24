@@ -1144,41 +1144,60 @@ void *dz_mem_stream_right_alloc(
     e = te; f = tf; \
 }
 
+/* DZ_QUAL_ADJ renames the functions to dz_qual_adj_* and adds arguments for the qualities */
+#ifdef DZ_QUAL_ADJ
+#define _dz(_name)                  dz_qual_adj_##_name
+#define _qual_arg(...)              __VA_ARGS__,
+#else
+#define _dz(_name)                  dz_##_name
+#define _qual_arg(...)
+#endif
+#ifdef DZ_FULL_LENGTH_BONUS
+#define _bonus_arg(...)             __VA_ARGS__,
+#else
+#define _bonus_arg(...)
+#endif
+
+#if defined(DZ_PROTEIN)
+#define _calc_context_size()        ( sizeof(struct dz_s) + DZ_MAT_SIZE * DZ_MAT_SIZE + 2 * sizeof(__m128i) )
+#elif defined(DZ_QUAL_ADJ)
+#define _calc_context_size()        ( sizeof(struct dz_s) + 2 * DZ_QUAL_MATRIX_SIZE )
+#else
+#define _calc_context_size()        ( sizeof(struct dz_s) )
+#endif
+#define _assert_scores(_mat, _size) { \
+    for(size_t i = 0; i < (_size); i++) { assert(_mat[i] >= -DZ_SCORE_OFS && _mat[i] < DZ_SCORE_OFS); } \
+}
+#define _gap_score(_len)            ( dz_add_ofs(-(gap_open + (_len) * gap_extend)) )
+
 /**
- * @fn dz_init, dz_destroy
+ * @fn dz_init, dz_asym_init
+ *
+ * score_matrix: match award in positive, mismatch penalty in negative. s(A,A) at [0], s(A,C) at [1], ... s(T,T) at [15]
+ *   where s(query_base, ref_base) is a score function (also for protein, s(x, y) at [x * DZ_MAT_SIZE + y])
+ * qual_adj_score_matrix: series of DZ_NUM_QUAL_SCORES adjusted score matrices for each phred base qual (no offset)
+ * gap penalties are in positive
  */
 static __dz_vectorize
-#ifdef DZ_QUAL_ADJ
-struct dz_s *dz_qual_adj_init_intl(
-#else
-struct dz_s *dz_init_intl(
-#endif
-    int8_t const *score_matrix,     /* match award in positive, mismatch penalty in negative. s(A,A) at [0], s(A,C) at [1], ... s(T,T) at [15] where s(query_base, ref_base) is a score function (also for protein, s(x, y) at [x * DZ_MAT_SIZE + y]) */
-#ifdef DZ_QUAL_ADJ
-    int8_t const *qual_adj_score_matrix, /* series of DZ_NUM_QUAL_SCORES adjusted score matrices for each phred base qual (no offset) */
-#endif
-    uint16_t gap_open,              /* gap penalties in positive */
+struct dz_s *_dz(init_intl)(
+    int8_t const *score_matrix,
+    _qual_arg(int8_t const *qual_adj_score_matrix)
+    uint16_t gap_open,
     uint16_t gap_extend,
     uint16_t del_open,
     uint16_t del_extend)
 {
-    /*
-    static uint8_t const transpose[16] __attribute__(( aligned(16) )) = {
-        0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15
-    };
-    */
-
     assert(gap_open > 0 && gap_extend > 0 && del_open > 0 && del_extend > 0);
     assert(gap_extend <= DZ_CELL_REBASE_MAX / 8);
     /* scores must fit in int8 with DZ_SCORE_OFS added */
-    #if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
-        for(size_t i = 0; i < 16; i++) { assert(score_matrix[i] >= -DZ_SCORE_OFS && score_matrix[i] < DZ_SCORE_OFS); }
-        #ifdef DZ_QUAL_ADJ
-            for(size_t i = 0; i < DZ_QUAL_MATRIX_SIZE; i++) { assert(qual_adj_score_matrix[i] >= -DZ_SCORE_OFS && qual_adj_score_matrix[i] < DZ_SCORE_OFS); }
-        #endif
-    #else
-        for(size_t i = 0; i < DZ_MAT_SIZE * DZ_MAT_SIZE; i++) { assert(score_matrix[i] >= -DZ_SCORE_OFS && score_matrix[i] < DZ_SCORE_OFS); }
-    #endif
+#ifdef DZ_PROTEIN
+    _assert_scores(score_matrix, DZ_MAT_SIZE * DZ_MAT_SIZE);
+#else
+    _assert_scores(score_matrix, 16);
+#endif
+#ifdef DZ_QUAL_ADJ
+    _assert_scores(qual_adj_score_matrix, DZ_QUAL_MATRIX_SIZE);
+#endif
 
     struct dz_mem_s *mem = dz_mem_init(DZ_MEM_INIT_SIZE);
     if(mem == NULL) {
@@ -1186,51 +1205,38 @@ struct dz_s *dz_init_intl(
         return(NULL);
     }
 
-    // We need to work out the contiguous block size we need for the dz_s, its matrix data, and the terminal cap.
-    // Since they need to be adjacent (TODO: do they?) we use the streaming allocator.
-    size_t self_and_matrix_size = sizeof(struct dz_s);
-    #if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
-        #ifdef DZ_QUAL_ADJ
-            self_and_matrix_size += 2 * DZ_QUAL_MATRIX_SIZE;
-        #endif
-    #else
-            self_and_matrix_size += DZ_MAT_SIZE * DZ_MAT_SIZE + 2 * sizeof(__m128i);
-    #endif
+    /* dz_s, its matrix data, and the terminal cap are placed contiguously */
+    size_t self_and_matrix_size = _calc_context_size();
     size_t cap_size = _calc_next_size(0, 0, 0);
     dz_mem_stream_reserve(mem, self_and_matrix_size + cap_size);
+    struct dz_s *self = (struct dz_s *)dz_mem_stream_alloc(mem, self_and_matrix_size);
 
-    #if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
-        /* allocate with or without space afterwards for the quality adjusted matrices */
-        struct dz_s *self = (struct dz_s *)dz_mem_stream_alloc(mem, self_and_matrix_size);
+#ifdef DZ_PROTEIN
+    /* clear the first matrix field for protein */
+    _mm_store_si128((__m128i *)&self->matrix[0], _mm_setzero_si128());
+    _mm_store_si128((__m128i *)&self->matrix[16], _mm_setzero_si128());
 
-        /* constants */
-        __m128i const tmat = _mm_loadu_si128((__m128i const *)score_matrix);
-        __m128i const ofs = _mm_set1_epi8(DZ_SCORE_OFS);
-        _mm_store_si128((__m128i *)&self->matrix[0], _mm_add_epi8(tmat, ofs));
-        _mm_store_si128((__m128i *)&self->matrix[16], ofs);     /* (x, N) and (N, x) */
-
-        #ifdef DZ_QUAL_ADJ
-            /* load the quality adjusted matrices immediately after the dz_s */
-            __m128i *qual_adj_mats = (__m128i *) (self + 1);
-            for(uint64_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
-                _mm_store_si128(qual_adj_mats + (i * 2), _mm_add_epi8(_mm_loadu_si128(((__m128i const *)qual_adj_score_matrix) + i), ofs));
-                _mm_store_si128(qual_adj_mats + (i * 2 + 1), ofs);
-            }
-        #endif
-    #else
-        struct dz_s *self = (struct dz_s *)dz_mem_stream_alloc(mem, self_and_matrix_size);
-
-        /* clear the first matrix field for protein */
-        _mm_store_si128((__m128i *)&self->matrix[0], _mm_setzero_si128());
-        _mm_store_si128((__m128i *)&self->matrix[16], _mm_setzero_si128());
-
-        /* transpose */
-        for(uint64_t i = 0; i < DZ_MAT_SIZE; i++) {
-            for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
-                self->protein_matrix[j * DZ_MAT_SIZE + i] = score_matrix[i * DZ_MAT_SIZE + j] + DZ_SCORE_OFS;
-            }
+    /* transpose */
+    for(uint64_t i = 0; i < DZ_MAT_SIZE; i++) {
+        for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
+            self->protein_matrix[j * DZ_MAT_SIZE + i] = score_matrix[i * DZ_MAT_SIZE + j] + DZ_SCORE_OFS;
         }
-    #endif
+    }
+#else
+    __m128i const tmat = _mm_loadu_si128((__m128i const *)score_matrix);
+    __m128i const ofs = _mm_set1_epi8(DZ_SCORE_OFS);
+    _mm_store_si128((__m128i *)&self->matrix[0], _mm_add_epi8(tmat, ofs));
+    _mm_store_si128((__m128i *)&self->matrix[16], ofs);     /* (x, N) and (N, x) */
+#endif
+#ifdef DZ_QUAL_ADJ
+    /* load the quality adjusted matrices immediately after the dz_s */
+    __m128i *qual_adj_mats = (__m128i *)(self + 1);
+    for(uint64_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
+        __m128i const qmat = _mm_loadu_si128(((__m128i const *)qual_adj_score_matrix) + i);
+        _mm_store_si128(qual_adj_mats + (i * 2), _mm_add_epi8(qmat, ofs));
+        _mm_store_si128(qual_adj_mats + (i * 2 + 1), ofs);
+    }
+#endif
 
     __m128i const giv = _mm_set1_epi16(gap_open);
     __m128i const gev = _mm_set1_epi16(gap_extend);
@@ -1242,101 +1248,74 @@ struct dz_s *dz_init_intl(
 
     /* initialize and memoize the vectors we need to compute the root */
     __m128i riv = _mm_setr_epi16(
-        dz_add_ofs(0),
-        dz_add_ofs(-(gap_open+gap_extend)),
-        dz_add_ofs(-(gap_open+2*gap_extend)),
-        dz_add_ofs(-(gap_open+3*gap_extend)),
-        dz_add_ofs(-(gap_open+4*gap_extend)),
-        dz_add_ofs(-(gap_open+5*gap_extend)),
-        dz_add_ofs(-(gap_open+6*gap_extend)),
-        dz_add_ofs(-(gap_open+7*gap_extend))
+        dz_add_ofs(0), _gap_score(1), _gap_score(2), _gap_score(3),
+        _gap_score(4), _gap_score(5), _gap_score(6), _gap_score(7)
     );
     _mm_store_si128((__m128i *)self->riv, riv);
     __m128i rev = _mm_setr_epi16(
-        dz_add_ofs(-gap_open),
-        dz_add_ofs(-(gap_open+gap_extend)),
-        dz_add_ofs(-(gap_open+2*gap_extend)),
-        dz_add_ofs(-(gap_open+3*gap_extend)),
-        dz_add_ofs(-(gap_open+4*gap_extend)),
-        dz_add_ofs(-(gap_open+5*gap_extend)),
-        dz_add_ofs(-(gap_open+6*gap_extend)),
-        dz_add_ofs(-(gap_open+7*gap_extend))
+        _gap_score(0), _gap_score(1), _gap_score(2), _gap_score(3),
+        _gap_score(4), _gap_score(5), _gap_score(6), _gap_score(7)
     );
     _mm_store_si128((__m128i *)self->rev, rev);
 
-    // precompute the end-cap, which will always live next to the dz_s in this mem block
-    struct dz_cap_s *cap = _init_cap(0, 0xff, NULL, 0);
+    /* precompute the end-cap, which will always live next to the dz_s in this mem block */
+    _init_cap(0, 0xff, NULL, 0);
 
-    // Save the stack top so we can tell if we flushed correctly.
-    // This isn't quite sufficient to just reconstruct by restoring stored state; we also need curr to go to the right block.
-    // TODO: Just store curr and recreate top/end from it and the known allocation size?
+    /*
+     * Save the stack top so we can tell if we flushed correctly.
+     * This isn't quite sufficient to just reconstruct by restoring stored state; we also need curr to go to the
+     * right block.
+     * TODO: Just store curr and recreate top/end from it and the known allocation size?
+     */
     dz_mem(self)->stack.dz_flush_top = dz_mem(self)->stack.top;
-
     return(self);
 }
 
 static __dz_vectorize
-#ifdef DZ_QUAL_ADJ
-struct dz_s *dz_qual_adj_init(
-#else
-struct dz_s *dz_init(
-#endif
+struct dz_s *_dz(init)(
     int8_t const *score_matrix,
-#ifdef DZ_QUAL_ADJ
-    int8_t const *qual_adj_score_matrix, /* series of DZ_NUM_QUAL_SCORES adjusted score matrices for each phred base qual (no offset) */
-#endif
+    _qual_arg(int8_t const *qual_adj_score_matrix)
     uint16_t gap_open,
     uint16_t gap_extend)
 {
-#ifdef DZ_QUAL_ADJ
-    return(dz_qual_adj_init_intl(score_matrix, qual_adj_score_matrix, gap_open, gap_extend, gap_open, gap_extend));
-#else
-    return(dz_init_intl(score_matrix, gap_open, gap_extend, gap_open, gap_extend));
-#endif
+    return(_dz(init_intl)(
+        score_matrix, _qual_arg(qual_adj_score_matrix)
+        gap_open, gap_extend, gap_open, gap_extend
+    ));
 }
 
 static __dz_vectorize
-#ifdef DZ_QUAL_ADJ
-struct dz_s *dz_qual_adj_asym_init(
-#else
-struct dz_s *dz_asym_init(
-#endif
+struct dz_s *_dz(asym_init)(
     int8_t const *score_matrix,
-#ifdef DZ_QUAL_ADJ
-    int8_t const *qual_adj_score_matrix, /* series of DZ_NUM_QUAL_SCORES adjusted score matrices for each phred base qual (no offset) */
-#endif
+    _qual_arg(int8_t const *qual_adj_score_matrix)
     uint16_t ins_open,
     uint16_t ins_extend,
     uint16_t del_open,
     uint16_t del_extend)
 {
-#ifdef DZ_QUAL_ADJ
-    return(dz_qual_adj_init_intl(score_matrix, qual_adj_score_matrix, ins_open, ins_extend, del_open, del_extend));
-#else
-    return(dz_init_intl(score_matrix, ins_open, ins_extend, del_open, del_extend));
-#endif
+    return(_dz(init_intl)(
+        score_matrix, _qual_arg(qual_adj_score_matrix)
+        ins_open, ins_extend, del_open, del_extend
+    ));
 }
 
 #ifndef DZ_INCLUDE_ONCE
 
-// TODO: qual: i think this doesn't change between qual/non-qual
-
+/**
+ * @fn dz_align_init
+ * @brief fill the root (the leftmost) column
+ */
 static __dz_vectorize
-//#ifdef DZ_QUAL_ADJ
-//struct dz_alignment_init_s dz_qual_adj_align_init(
-//#else
 struct dz_alignment_init_s dz_align_init(
-    //#endif
     struct dz_s *self,
     uint32_t max_gap_len)
 {
-    /* fill the root (the leftmost) column; first init vectors */
-
-    /* calc vector length */
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
 
     assert(max_gap_len > 0);
-    assert(dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX);
+    assert(
+        dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX
+    );
     int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
 
 #if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
@@ -1345,14 +1324,16 @@ struct dz_alignment_init_s dz_align_init(
     __m128i const xtv = _mm_set1_epi16(dz_add_ofs(-xt));
 #else
     size_t root_len = max_gap_len;
-    __m128i const xtv = _mm_setzero_si128();        /* keep all; the head cell of each vector is above -xt, so no vector is X-dropped */
+    /* keep all; the head cell of each vector is above -xt, so no vector is X-dropped */
+    __m128i const xtv = _mm_setzero_si128();
 #endif
     size_t max_gap_vec_len = dz_roundup(root_len, L) / L;
 
-    struct dz_forefront_s w = { { 0, (uint32_t) max_gap_vec_len}, 0, 0, { 0, (uint32_t) max_gap_vec_len}, 0, 0, 0, 0, DZ_FOREFRONT_PAD, NULL, NULL };
+    struct dz_forefront_s w = {
+        { 0, (uint32_t)max_gap_vec_len }, 0, 0, { 0, (uint32_t)max_gap_vec_len },
+        0, 0, 0, 0, DZ_FOREFRONT_PAD, NULL, NULL
+    };
     struct dz_forefront_s *a = &w;
-
-    /* malloc the first column */
     struct dz_swgv_s *dp = _begin_column_head(0, max_gap_vec_len, 0, &a, 0);
 
     /* e, f, and s needed for _store_vector */
@@ -1366,9 +1347,7 @@ struct dz_alignment_init_s dz_align_init(
             _store_vector(&dp[p]);
         }
         _store_tmax(&dp[p], _mm_set1_epi16(dz_add_ofs(0)));
-        if(p == 0) {
-            s = _mm_load_si128((__m128i const *)self->rev);
-        }
+        if(p == 0) { s = _mm_load_si128((__m128i const *)self->rev); }
         s = _mm_subs_epu16(s, _mm_slli_epi16(_mm_load_si128((__m128i const *)self->gev), 3));
     }
 
@@ -1376,28 +1355,25 @@ struct dz_alignment_init_s dz_align_init(
     /* BLAST has no sentinel below its initial row; the next column reaches the bottom cell only by the gap */
     if(root_len > 1) {
         struct dz_swgv_s *bp = &dp[(root_len - 1) / L];
-        __m128i const bm = _mm_cmpeq_epi16(_mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7), _mm_set1_epi16((root_len - 1) % L));
+        __m128i const bm = _mm_cmpeq_epi16(
+            _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7), _mm_set1_epi16((root_len - 1) % L)
+        );
         __m128i const bs = _mm_load_si128(&bp->s);
-        _mm_store_si128(&bp->e, _mm_blendv_epi8(_mm_load_si128(&bp->e), _mm_subs_epu16(bs, _mm_load_si128((__m128i const *)self->div)), bm));
+        __m128i const be = _mm_subs_epu16(bs, _mm_load_si128((__m128i const *)self->div));
+        _mm_store_si128(&bp->e, _mm_blendv_epi8(_mm_load_si128(&bp->e), be, bm));
         _mm_store_si128(&bp->s, _mm_andnot_si128(bm, bs));
         _mm_store_si128(&bp->f, _mm_andnot_si128(bm, _mm_load_si128(&bp->f)));
     }
 #endif
     w.fr.epos = w.r.epos;
-
-    /* done; create forefront object */
     _end_column(w.r.spos, w.r.epos, w.fr);
 
-    /* package forefront and xt, return */
     struct dz_alignment_init_s aln_init;
     aln_init.root = _end_matrix(&w, 0);
     aln_init.xt = xt;
     return(aln_init);
 }
 
-#endif // DZ_INCLUDE_ONCE
-
-#ifndef DZ_INCLUDE_ONCE
 /*
  * Destroy a dz_s object when you are done with it.
  */
@@ -1437,55 +1413,48 @@ void dz_trim(
         }
         keep_block = keep_block->next;
     }
-
     return;
 }
-#endif // DZ_INCLUDE_ONCE
 
+#endif /* DZ_INCLUDE_ONCE */
+
+/**
+ * @fn dz_flush
+ */
 static __dz_vectorize
-#ifdef DZ_QUAL_ADJ
-void dz_qual_adj_flush(
-#else
-void dz_flush(
-#endif
+void _dz(flush)(
     struct dz_s *self)
 {
-    // point the mem back at the initial block
+    /* point the mem back at the initial block */
     dz_mem_flush(dz_mem(self));
 
-    // Re-make the initial allocation, which will re-use any additional memory block it needed.
-    // TODO: Share code with dz_init_intl/dz_qual_adj_init_intl which must match this to be correct.
-    size_t self_and_matrix_size = sizeof(struct dz_s);
-    #if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
-        #ifdef DZ_QUAL_ADJ
-            self_and_matrix_size += 2 * DZ_QUAL_MATRIX_SIZE;
-        #endif
-    #else
-            self_and_matrix_size += DZ_MAT_SIZE * DZ_MAT_SIZE + 2 * sizeof(__m128i);
-    #endif
+    /* Re-make the initial allocation, which will re-use any additional memory block it needed. */
+    size_t self_and_matrix_size = _calc_context_size();
     size_t cap_size = _calc_next_size(0, 0, 0);
     dz_mem_stream_reserve(dz_mem(self), self_and_matrix_size + cap_size);
 
-    // Re-allocate self and the matrices
     struct dz_s *new_self = (struct dz_s *)dz_mem_stream_alloc(dz_mem(self), self_and_matrix_size);
     if(new_self != self) {
-        dz_error("Lost ourself when resetting memory arena! We should be at %p but actually re-allocated at %p!", self, new_self);
+        dz_error("Lost ourself when resetting memory arena! We should be at %p but actually re-allocated at %p!",
+            self, new_self);
     }
-    // Re-allocate the head cap (with no forefronts and no writing).
-    // TODO: Must match the behavior of _init_cap
+    /*
+     * Re-allocate the head cap (with no forefronts and no writing).
+     * TODO: Must match the behavior of _init_cap
+     */
     if(dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s)) == NULL) {
         dz_error("Could not re-allocate cap after self and matrix!");
     }
 
-    // Now all the stack fields should be right, in particular stack.curr and
-    // stack.end, which are now in the block we had to go to to fit all this,
-    // if DZ_MEM_INIT_SIZE was too small.
-
+    /*
+     * Now all the stack fields should be right, in particular stack.curr and
+     * stack.end, which are now in the block we had to go to to fit all this,
+     * if DZ_MEM_INIT_SIZE was too small.
+     */
     if(dz_mem(self)->stack.top != dz_mem(self)->stack.dz_flush_top) {
-        // We didn't get the right stack top at the end of all that.
-        dz_error("Could not recreate post-init state when flushing! Stack top should be %p but is actually %p!", dz_mem(self)->stack.dz_flush_top, dz_mem(self)->stack.top);
+        dz_error("Could not recreate post-init state when flushing! Stack top should be %p but is actually %p!",
+            dz_mem(self)->stack.dz_flush_top, dz_mem(self)->stack.top);
     }
-
     return;
 }
 
