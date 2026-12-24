@@ -1100,19 +1100,17 @@ void *dz_mem_stream_right_alloc(
 	/* print_vector(_mm_alignr_epi8(s, ps, 14)); print_vector(sc); */ \
 	__m128i ts = _mm_max_epu16(te, _mm_subs_epu16(_mm_adds_epu16(sc, _mm_alignr_epi8(s, ps, 14)), ofs)); \
     ps = s; \
-	/* vertical gap within this vector */ \
-	__m128i tf = _mm_subs_epu16(_mm_slli_si128(ts, 2), giev1); \
-	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 2), gev1)); \
-	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 4), gev2)); \
-	tf = _mm_max_epu16(tf, _mm_subs_epu16(_mm_slli_si128(tf, 8), gev4)); \
-	/* then the gap from the vector above, which keeps the loop-carried dependency short */ \
-	__m128i const tc = _mm_max_epu16(_mm_subs_epu16(_mm_shuffle_epi8(pts, fbcv), giv), _mm_shuffle_epi8(f, fbcv)); \
-	tf = _mm_max_epu16(tf, _mm_subs_epu16(tc, gevr)); \
+	/* vertical gap by a prefix max, with the extension to each row added in advance */ \
+	__m128i tx = _mm_adds_epu16(ts, gevr); \
+	tx = _mm_max_epu16(tx, _mm_slli_si128(tx, 2)); \
+	tx = _mm_max_epu16(tx, _mm_slli_si128(tx, 4)); \
+	tx = _mm_max_epu16(tx, _mm_slli_si128(tx, 8)); \
+	__m128i const tf = _mm_subs_epu16(_mm_max_epu16(_mm_slli_si128(tx, 2), pf), givr); \
+	pf = _mm_subs_epu16(_mm_max_epu16(pf, _mm_shuffle_epi8(tx, fbcv)), gev8); \
 	ts = _mm_max_epu16(ts, tf); print_vector(ts); \
 	_xdrop_vector(ts); \
 	/* print_vector(te); print_vector(_add_bonus(_p, ts)); print_vector(tf); print_vector(maxv);*/ \
 	e = te; f = tf; \
-    pts = ts; \
 }
 #define _store_vector(_p) { \
 	_mm_store_si128((__m128i *)(&dz_swgv(_p)->e), e); \
@@ -1145,6 +1143,7 @@ struct dz_s *dz_init_intl(
 	*/
 
 	assert(gap_open > 0 && gap_extend > 0 && del_open > 0 && del_extend > 0);
+	assert(gap_extend <= DZ_CELL_REBASE_MAX / 8);
 	/* scores must fit in int8 with DZ_SCORE_OFS added */
 	#if defined(DZ_NUCL_ASCII) || defined(DZ_NUCL_2BIT)
 		for(size_t i = 0; i < 16; i++) { assert(score_matrix[i] >= -DZ_SCORE_OFS && score_matrix[i] < DZ_SCORE_OFS); }
@@ -1902,11 +1901,11 @@ struct dz_query_s *dz_pack_query(
 	/* load the base */ \
 	_init_rch(query, rt, rrem); \
 	/* rebase the scores before they overflow; not for dz_scan whose head score is absolute */ \
-	int32_t const adj = (init_s != 0 && w.inc > DZ_CELL_REBASE_MAX) ? w.inc : 0; \
+	int32_t const adj = (init_s != 0 && w.inc > rebase_max) ? w.inc : 0; \
 	struct dz_swgv_s *cdp = _begin_column(w, pdp, rch, rrem, adj, dz_min2(max_ext, query->blen - w.fr.epos)); \
 	w.max += adj; w.inc -= adj; \
 	/* init vectors */ \
-	__m128i f = minv, ps = _mm_set1_epi16(dz_add_ofs(init_s)), pts = minv; \
+	__m128i f = minv, ps = _mm_set1_epi16(dz_add_ofs(init_s)), pf = minv; \
 	_init_xdrop(); \
 	__m128i const ofs = _mm_set1_epi16(DZ_SCORE_OFS); \
 	/* until the bottommost vertically placed band... */ \
@@ -1918,7 +1917,7 @@ struct dz_query_s *dz_pack_query(
         _update_vector(p); \
 		if(dz_unlikely(_is_dropped())) {	/* mark _unlikely to move out of the core loop */ \
 			/* drop either leading or trailing vector, skip the forefront extension when the forefront is clipped */ \
-            pts = minv; \
+            pf = _mm_adds_epu16(_mm_shuffle_epi8(f, fbcv), giv);	/* do not open a gap from the dropped cells */ \
 			if(p == w.fr.spos) { \
                 w.fr.spos++; \
             } else { \
@@ -1998,11 +1997,9 @@ struct dz_forefront_s const *dz_extend_intl(
 	__m128i const minv = _mm_set1_epi16(dz_add_ofs(DZ_CELL_MIN));
 	__m128i const giv = _mm_load_si128((__m128i const *)self->giv);
 	__m128i const gev1 = _mm_load_si128((__m128i const *)self->gev);
-	__m128i const gev2 = _mm_add_epi16(gev1, gev1);
-	__m128i const gev4 = _mm_slli_epi16(gev1, 2);
 	__m128i const gev8 = _mm_slli_epi16(gev1, 3);
-	__m128i const giev1 = _mm_adds_epu16(giv, gev1);											/* gap open and the first extension */
 	__m128i const gevr = _mm_mullo_epi16(_mm_setr_epi16(1, 2, 3, 4, 5, 6, 7, 8), gev1);	/* gap extension by 1, 2, ..., L cells */
+	__m128i const givr = _mm_adds_epu16(giv, gevr);
 	__m128i const fbcv = _mm_set1_epi16(0x0f0e);											/* shuffle index to broadcast the last cell */
 	__m128i const div = _mm_load_si128((__m128i const *)self->div);
 	__m128i const dev = _mm_load_si128((__m128i const *)self->dev);
@@ -2020,6 +2017,7 @@ struct dz_forefront_s const *dz_extend_intl(
 
 	/* the extension below the band decreases by gev per row until it falls below max - xt */
 	uint64_t const max_ext = 1 + ((uint64_t)xt + DZ_SCORE_OFS) / (L * self->gev[0]);
+	int32_t const rebase_max = DZ_CELL_REBASE_MAX - (int32_t)(L * self->gev[0]);	/* gevr is added to the cells */
 	_init_xdrop_consts();
 	while(rrem != 0 && w.fr.spos < w.fr.epos) {
 		pdp = _fill_column(w, pdp, query, rt, rrem, xt, init_s, max_ext); rrem += dir;
