@@ -2101,13 +2101,11 @@ static __dz_vectorize
 uint64_t dz_calc_max_qpos(struct dz_forefront_s const *forefront)
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
-    #define _dp(_cap)                   ( (struct dz_swgv_s const *)(_cap) - (_cap)->r.epos )
-
     struct dz_cap_s const *pcap = forefront->mcap;
     __m128i const maxv = _mm_set1_epi16(dz_add_ofs(forefront->inc));
     /* changing this loop as well, since only the forward range can hold the max, and the traceback can only walk within it */
     for(uint64_t p = pcap->fr.spos; p < pcap->fr.epos; p++) {
-        __m128i const s = _mm_load_si128(&_dp(pcap)[p].s); print_vector(s);
+        __m128i const s = _mm_load_si128(&(dz_cswgv(pcap) - pcap->r.epos)[p].s); print_vector(s);
         uint64_t eq = _mm_movemask_epi8(_mm_cmpeq_epi16(s, maxv));
         if(eq != 0) {
             /* tzcntq is faster but avoid using it b/c it requires relatively newer archs */
@@ -2120,8 +2118,6 @@ uint64_t dz_calc_max_qpos(struct dz_forefront_s const *forefront)
         }
     }
     return(0);
-
-    #undef _dp
 }
 
 /**
@@ -2145,44 +2141,74 @@ uint64_t dz_calc_max_pos(struct dz_forefront_s const *forefront)
 #define _vector_idx(_idx)           ( (_idx) / L )
 #define _cell_idx(_idx)             ( (_idx) & (L - 1) )
 #define _s(_l, _cap, _idx)          ( ((uint16_t const *)(&_dp(_cap)[_vector_idx(_idx)]._l))[_cell_idx(_idx)] )
+#define _in_band(_cap, _idx)        ( dz_inside((_cap)->fr.spos, _vector_idx(_idx), (_cap)->fr.epos) )
 #define _unwind_cap(_c)             ( dz_ccap(dz_cswgv(_c) - (_c)->r.epos + (_c)->r.spos) - 1 )
 #define _push_span(_id)             { span->offset = path_base - path; span--; span->id = (_id); }
-#define _idx_asc(_i)                ( -((int64_t)n_forefronts) + (_i) )
-#define _load_prev_cap(_l, _score, _idx) ({ \
+#define _push_op(_op)               { *--path = (DZ_CIGAR_OP>>((_op)<<3)) & 0xff; cnt[_op]++; }
+
+/* updates pcap */
+#define _find_forefront(_l) { \
+    struct dz_forefront_s const **forefront_arr = (struct dz_forefront_s const **)pcap; \
+    uint16_t prev_score = _s(_l, cap, idx) + pcap->r.spos;      /* adj */ \
+    size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
+    debug("merging vector, %s(%d), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
+    for(size_t i = 0; i < n_forefronts; i++) { \
+        struct dz_forefront_s const *ff = forefront_arr[-((int64_t)n_forefronts) + i]; \
+        pcap = dz_ccap(ff); \
+        debug("i(%zu), %s(%d, %d), max(%d), inc(%d), [%u, %u)", \
+            i, #_l, prev_score, (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), \
+            ff->max, ff->inc, ff->r.spos, ff->r.epos); \
+        /* else out of band columns may be merged incorrectly */ \
+        if(!_in_band(pcap, idx)) { \
+            debug("out of range(%" PRIu64 "), [%u, %u)", _vector_idx(idx), pcap->fr.spos, pcap->fr.epos); \
+            continue; \
+        } \
+        /* adj[i] = w.max - (ffs[i]->max - ffs[i]->inc); base = max - inc */ \
+        if(prev_score == (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc))) { \
+            debug("found, i(%zu), id(%u), prev_score(%d), score(%d), max(%d), inc(%d)", \
+                i, dz_cff(pcap)->rid, prev_score, _s(_l, pcap, idx), ff->max, ff->inc); \
+            break; \
+        } \
+    } \
+}
+/* updates cap, pcap, span and ref_length */
+#define _load_prev_cap(_l, _score) ({ \
     span_head = span; \
     while(1) { \
         cap = pcap; pcap = _unwind_cap(cap); \
         debug("idx(%" PRIu64 "), cap(%p), pcap(%p), [%u, %u)", idx, cap, pcap, pcap->r.spos, pcap->r.epos); \
-        /* escape if not head */ \
-        if(dz_likely(!_is_head(pcap))) { \
-            break; \
-        } \
-        /* escape if root */ \
+        if(dz_likely(!_is_head(pcap))) { break; } \
         debug("head, n_forefronts(%u)", dz_chead(pcap)->n_forefronts); \
         if(pcap->rrem == 0) { debug("reached root"); goto _trace_tail; } \
-        /* just load pcap if internal bridge */ \
-        struct dz_forefront_s const **forefront_arr = (struct dz_forefront_s const **)pcap; \
-        /* internal bridge; skip the copy of the previous column, reloading the score in the base of the previous column */ \
-        if(pcap->rch != 0xff) { debug("internal bridge, pcap(%p)", dz_ccap(forefront_arr[-1])); pcap = dz_ccap(forefront_arr[-1]); _score = _s(_l, pcap, idx); continue; } \
-        /* merging vector; load contents to find an edge */ \
-        uint16_t prev_score = _s(_l, cap, idx) + pcap->r.spos;      /* adj */ \
-        size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
-        debug("merging vector, %s(%d), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
-        for(size_t i = 0; i < n_forefronts; i++) { \
-            struct dz_forefront_s const *ff = forefront_arr[_idx(i)]; \
-            pcap = dz_ccap(ff); \
-            debug("i(%zu), %s(%d, %d), max(%d), inc(%d), [%u, %u)", i, #_l, prev_score, (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), ff->max, ff->inc, ff->r.spos, ff->r.epos); \
-            /* adj[i] = w.max - (ffs[i]->max - ffs[i]->inc); base = max - inc */ \
-            /* This is also needed for correctly respecting the band boundaries during traceback. Else out of band columns may be merged incorrectly */ \
-            if(!dz_inside(pcap->fr.spos, _vector_idx(idx), pcap->fr.epos)) { debug("out of range(%" PRIu64 "), [%u, %u)", _vector_idx(idx), pcap->fr.spos, pcap->fr.epos); continue; } \
-            if(prev_score == (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc))) { debug("found, i(%zu), id(%u), prev_score(%d), score(%d), max(%d), inc(%d)", i, dz_cff(pcap)->rid, prev_score, _s(_l, pcap, idx), ff->max, ff->inc); break; } \
+        if(pcap->rch != 0xff) { \
+            /* internal bridge; skip the copy of the previous column, reloading the score in the base of the previous column */ \
+            pcap = dz_ccap(((struct dz_forefront_s const **)pcap)[-1]); \
+            debug("internal bridge, pcap(%p)", pcap); \
+            _score = _s(_l, pcap, idx); \
+            continue; \
         } \
-        _push_span(dz_cff(pcap)->rid);                              /* push segment info */ \
+        _find_forefront(_l); \
+        _push_span(dz_cff(pcap)->rid); \
         _score = _s(_l, pcap, idx); \
     } \
     /* return the reference-side base */ \
     ref_length++; pcap->rch; \
 })
+
+#ifdef DZ_QUAL_ADJ
+#define _pair_score(_self, _q, _r, _i)      dz_qual_adj_pair_score(_self, _q, _r, _i)
+#else
+#define _pair_score(_self, _q, _r, _i)      dz_pair_score(_self, _q, _r, _i)
+#endif
+#define _debug_trace(_label) { \
+    debug("test %s, idx(%" PRIu64 "), rbase(%d, %c), qbase(%c), c(%d), e(%d), f(%d), s(%d), " \
+        "score(%d, %" PRIu64 ", %d), diag(%d)", \
+        #_label, idx, rch, '-', '-', dz_rm_ofs(score), \
+        dz_rm_ofs(_s(e, cap, idx)), dz_rm_ofs(_s(f, cap, idx)), dz_rm_ofs(_s(s, pcap, idx - 1)), \
+        _pair_score(self, query, rch, idx), (uint64_t)dz_pair_eq(self, query, rch, idx), \
+        dz_end_bonus(self, query, idx), \
+        (score == (_s(s, pcap, idx - 1) + _pair_score(self, query, rch, idx)))); \
+}
 
 /**
  * @fn dz_trace
@@ -2198,19 +2224,20 @@ struct dz_alignment_s *dz_trace(
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     if(forefront->mcap == NULL) { debug("mcap is null"); return(NULL); }
-    /* detect pos */
-    uint64_t idx = dz_calc_max_qpos(forefront);                         /* vector index, cell index */
+    uint64_t idx = dz_calc_max_qpos(forefront);
     uint64_t ref_length = 0, query_length = idx;
 
     /* allocate aln object */
-    size_t aln_size = (sizeof(struct dz_alignment_s)
+    size_t aln_size = (
+          sizeof(struct dz_alignment_s)
         + (forefront->rcnt + 6) * sizeof(struct dz_path_span_s)
-        + dz_roundup(forefront->rsum + idx + 1, 8) * sizeof(uint8_t)            /* +1 for tail '\0' */
+        + dz_roundup(forefront->rsum + idx + 1, 8) * sizeof(uint8_t)        /* +1 for tail '\0' */
     );
     struct dz_alignment_s *aln = (struct dz_alignment_s *)dz_mem_malloc(dz_mem(self), aln_size);
     struct dz_path_span_s *span = (struct dz_path_span_s *)(aln + 1) + forefront->rcnt + 4, *span_base = span;
     uint8_t *path = ((uint8_t *)(span + 2)) + forefront->rsum + idx + 1, *path_base = --path;
-    _push_span(forefront->rid); *path = '\0';                                   /* make sure readable as C string */
+    _push_span(forefront->rid);
+    *path = '\0';           /* make sure readable as C string */
 
     /* load max column pointers */
     struct dz_cap_s const *pcap = forefront->mcap, *cap = NULL;
@@ -2218,46 +2245,41 @@ struct dz_alignment_s *dz_trace(
     uint16_t score = _s(s, pcap, idx);
     int32_t cnt[4] = { 0 };
 
-    #ifdef DZ_QUAL_ADJ
-    #    define _pair_score(_self, _q, _r, _i)   ( dz_qual_adj_pair_score((_self), (_q), (_r), (_i)) )
-    #else
-    #    define _pair_score(_self, _q, _r, _i)   ( dz_pair_score((_self), (_q), (_r), (_i)) )
-    #endif
-
-    /* traceback loop */
-    #define _debug(_label) { \
-        debug("test %s, idx(%" PRIu64 "), rbase(%d, %c), qbase(%c), c(%d), e(%d), f(%d), s(%d), score(%d, %" PRIu64 ", %d), diag(%d)", \
-            #_label, idx, rch, '-', '-', /*"ACGTNNNNNNNNNNNN"[rch & 0xff], "ANNNCNNNGNNNTNNN"[query->arr[idx]],*/ \
-            dz_rm_ofs(score), dz_rm_ofs(_s(e, cap, idx)), dz_rm_ofs(_s(f, cap, idx)), dz_rm_ofs(_s(s, pcap, idx - 1)), \
-            _pair_score(self, query, rch, idx), (uint64_t)dz_pair_eq(self, query, rch, idx), \
-            dz_end_bonus(self, query, idx), (score == (_s(s, pcap, idx - 1) + _pair_score(self, query, rch, idx)))); \
-    }
-
     struct dz_path_span_s *span_head = span;        /* span before the last _load_prev_cap */
-    uint32_t rch = _load_prev_cap(s, score, _idx_asc);
+    uint32_t rch = _load_prev_cap(s, score);
     while(1) {
-        _debug(M);
-        if(dz_inside(pcap->fr.spos, _vector_idx(idx - 1), pcap->fr.epos)
-           && score == (uint16_t)(_s(s, pcap, idx - 1) + _pair_score(self, query, rch, idx))) {
+        _debug_trace(M);
+        if(_in_band(pcap, idx - 1)
+        && score == (uint16_t)(_s(s, pcap, idx - 1) + _pair_score(self, query, rch, idx))) {
             uint64_t eq = dz_pair_eq(self, query, rch, idx);
-            *--path = DZ_CIGAR_OP>>(eq<<3); cnt[eq]++;
-            score = _s(s, pcap, idx - 1); idx--; rch = _load_prev_cap(s, score, _idx_asc);
+            _push_op(eq);
+            score = _s(s, pcap, idx - 1); idx--;
+            rch = _load_prev_cap(s, score);
             continue;
         }
-        if(dz_inside(cap->fr.spos, _vector_idx(idx - 1), cap->fr.epos) && score == _s(f, cap, idx)) {
-            _debug(I);
-            while(_vector_idx(idx - 1) >= cap->fr.spos && score != (uint16_t)(_s(s, cap, idx - 1) - self->gev[0] - self->giv[0])) {
-                *--path = (DZ_CIGAR_OP>>16) & 0xff; cnt[2]++; score = _s(f, cap, idx - 1); idx--; _debug(I);
+        if(_in_band(cap, idx - 1) && score == _s(f, cap, idx)) {
+            _debug_trace(I);
+            while(_vector_idx(idx - 1) >= cap->fr.spos
+            && score != (uint16_t)(_s(s, cap, idx - 1) - self->gev[0] - self->giv[0])) {
+                _push_op(2);
+                score = _s(f, cap, idx - 1); idx--;
+                _debug_trace(I);
             }
-            *--path = (DZ_CIGAR_OP>>16) & 0xff; cnt[2]++; score = _s(s, cap, idx - 1); idx--;
+            _push_op(2);
+            score = _s(s, cap, idx - 1); idx--;
             continue;
         }
-        if(dz_inside(pcap->fr.spos, _vector_idx(idx), pcap->fr.epos) && score == _s(e, cap, idx)) {
-            _debug(D);
-            while(dz_inside(pcap->fr.spos, _vector_idx(idx), pcap->fr.epos) && score == (uint16_t)(_s(e, pcap, idx) - self->dev[0])) {
-                *--path = (DZ_CIGAR_OP>>24) & 0xff; cnt[3]++; score = _s(e, pcap, idx); _load_prev_cap(e, score, _idx_asc); _debug(D);
+        if(_in_band(pcap, idx) && score == _s(e, cap, idx)) {
+            _debug_trace(D);
+            while(_in_band(pcap, idx) && score == (uint16_t)(_s(e, pcap, idx) - self->dev[0])) {
+                _push_op(3);
+                score = _s(e, pcap, idx);
+                _load_prev_cap(e, score);
+                _debug_trace(D);
             }
-            *--path = (DZ_CIGAR_OP>>24) & 0xff; cnt[3]++; score = _s(s, pcap, idx); rch = _load_prev_cap(s, score, _idx_asc);
+            _push_op(3);
+            score = _s(s, pcap, idx);
+            rch = _load_prev_cap(s, score);
             continue;
         }
         /* dz_scan alignment starting at the top cell of this column; this column is not a part of the alignment */
@@ -2266,7 +2288,7 @@ struct dz_alignment_s *dz_trace(
     }
 _trace_tail:;
     /* the root column is a vertical gap from the origin */
-    while(idx > 0) { *--path = (DZ_CIGAR_OP>>16) & 0xff; cnt[2]++; idx--; }
+    while(idx > 0) { _push_op(2); idx--; }
     span++;             /* adjust root span */
 _trace_head:;
 
@@ -2296,43 +2318,56 @@ _trace_head:;
     }
     span[span_length].offset = path_length;
     return(aln);
-
-    #undef _pair_score
-    #undef _debug
 }
 
-#undef _end_matrix
+#undef _calc_max_slice_size
+#undef _calc_next_size
+#undef _init_cap
+#undef _push_cap
+#undef _begin_slice
 #undef _begin_column_head
+#undef _init_bridge
 #undef _begin_column
 #undef _end_column
-#undef _load_vector
-#undef _update_vector
-#undef _store_vector
+#undef _end_matrix
+#undef _dz_shuffle_score
+#undef _init_bonus
+#undef _add_bonus
+#undef _init_rch
+#undef _calc_score_profile
 #undef _hmax_vector
+#undef _prefix_max
+#undef _load_vector
+#undef _store_vector
 #undef _init_xdrop_consts
 #undef _init_xdrop
 #undef _load_tmax
 #undef _store_tmax
 #undef _merge_tmax
-#undef _has_max
-#undef _drop_cells
+#undef _column_max
 #undef _xdrop_vector
 #undef _is_dropped
 #undef _drop_vector
 #undef _reaches_below
 #undef _extend_xdrop
 #undef _trim_band
-#undef _column_max
-
+#undef _has_max
+#undef _drop_cells
+#undef _update_vector
+#undef _build_profile
 #undef _is_head
 #undef _dp
-#undef _s
 #undef _vector_idx
 #undef _cell_idx
+#undef _s
+#undef _in_band
 #undef _unwind_cap
 #undef _push_span
-#undef _idx_asc
+#undef _push_op
+#undef _find_forefront
 #undef _load_prev_cap
+#undef _pair_score
+#undef _debug_trace
 
 #ifdef __cplusplus
 };  /* extern "C" { */
