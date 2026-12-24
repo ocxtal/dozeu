@@ -35,7 +35,7 @@
 
 /* make sure POSIX APIs are properly activated */
 #if defined(__linux__) && !defined(_POSIX_C_SOURCE)
-#  define _POSIX_C_SOURCE       200112L
+#  define _POSIX_C_SOURCE           200112L
 #endif
 
 #if defined(__darwin__) && !defined(_BSD_SOURCE)
@@ -45,7 +45,7 @@
 #define SIMDE_ENABLE_NATIVE_ALIASES
 #include "simde/x86/sse4.1.h"
 
-// Only turn on extern "C" after including code that can use C++ features.
+/* Only turn on extern "C" after including code that can use C++ features. */
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -59,51 +59,60 @@ extern "C" {
 
 #ifndef DZ_INCLUDE_ONCE
 
-#define DZ_NUM_QUAL_SCORES 64
-#define DZ_QUAL_MATRIX_SIZE (16 * DZ_NUM_QUAL_SCORES)
-
-#ifndef DZ_CIGAR_OP
-#  define DZ_CIGAR_OP               0x04030201
+/* configurations */
+#if !defined(DZ_PROTEIN) && !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
+#  define DZ_NUCL_ASCII
+#endif
+#if !defined(DZ_PROTEIN) && defined(DZ_NUCL_2BIT) && defined(DZ_QUAL_ADJ)
+#  error "Base quality adjustment is only supported in ASCII configuration"
 #endif
 #if defined(DZ_EXACT_BLAST) && defined(DZ_SYMMETRIC_XDROP)
-#error "DZ_EXACT_BLAST and DZ_SYMMETRIC_XDROP are exclusive"
+#  error "DZ_EXACT_BLAST and DZ_SYMMETRIC_XDROP are exclusive"
 #endif
 #if defined(DZ_PROTEIN) && !defined(DZ_MAT_SIZE)
 #  define DZ_MAT_SIZE               ( 32 )
 #endif
+#ifndef DZ_CIGAR_OP
+#  define DZ_CIGAR_OP               0x04030201
+#endif
 #ifndef dz_cmp_max
 #  define dz_cmp_max(x, y)          ( (x) > (y) )
 #endif
+
+#define DZ_NUM_QUAL_SCORES          ( 64 )
+#define DZ_QUAL_MATRIX_SIZE         ( 16 * DZ_NUM_QUAL_SCORES )
+
+#define DZ_MEM_MARGIN_SIZE          ( 256 )
+#define DZ_MEM_ALIGN_SIZE           ( 16 )
+#define DZ_MEM_INIT_SIZE            ( 16 * 1024 * 1024 )
+
+#define DZ_CELL_MIN                 ( INT16_MIN )
+#define DZ_CELL_MAX                 ( INT16_MAX )
+/* rebased beyond this; a column adds at most the score and the bonus */
+#define DZ_CELL_REBASE_MAX          ( DZ_CELL_MAX - 2 * INT8_MAX )
+#define DZ_SCORE_OFS                ( 64 )
 
 /* utils */
 #define dz_pp_cat_intl(x, y)        x##y
 #define dz_pp_cat(x, y)             dz_pp_cat_intl(x, y)
 #define dz_static_assert(expr)      typedef char dz_pp_cat(_st_, __LINE__)[(expr) ? 1 : -1]
 #define dz_trap()                   { *((volatile uint8_t *)NULL); }
-#ifdef DZ_PROTEIN
-    dz_static_assert(DZ_MAT_SIZE <= 32);
-#endif // DZ_PROTEIN
+
+#define dz_print_error(fmt, ...) { \
+    fprintf(stderr, "[%s: %s(%d)] " fmt "%s\n", __FILE__, __func__, __LINE__, __VA_ARGS__); \
+}
 
 #ifdef DEBUG
 #  include <stdio.h>
-#  define debug(...)                { dz_debug_impl(__VA_ARGS__, ""); }
-#  define dz_debug_impl(fmt, ...)   { fprintf(stderr, "[%s: %s(%d)] " fmt "%s\n", __FILE__, __func__, __LINE__, __VA_ARGS__); }
+#  define debug(...)                { dz_print_error(__VA_ARGS__, ""); }
 #else
 #  define debug(...)                ;
 #endif
-
-#define dz_die(...) { \
-    dz_die_impl(__VA_ARGS__, ""); \
-}
-#define dz_die_impl(fmt, ...) { \
-    fprintf(stderr, "[%s: %s(%d)] " fmt "%s\n", __FILE__, __func__, __LINE__, __VA_ARGS__); \
-    exit(1); \
-}
-
+#define dz_die(...)                 { dz_print_error(__VA_ARGS__, ""); exit(1); }
 #define dz_error                    dz_die
 
 /* vectorize */
-#define __dz_vectorize          /* follow the compiler options */
+#define __dz_vectorize              /* follow the compiler options */
 
 /* inlining (FIXME: add appropriate __force_inline flag) */
 #define __dz_force_inline           inline
@@ -122,69 +131,28 @@ extern "C" {
 
 #define dz_add_ofs(_x)              ( (uint16_t)(_x) ^ (uint16_t)0x8000 )
 #define dz_rm_ofs(_x)               ( (int16_t)((uint16_t)(_x) ^ (uint16_t)0x8000) )
-
 #define dz_is_all_zero(x)           ( _mm_test_all_zeros((x), (x)) == 1 )
 
-#define DZ_MEM_MARGIN_SIZE          ( 256 )
-#define DZ_MEM_ALIGN_SIZE           ( 16 )
-#define DZ_MEM_INIT_SIZE            ( 16 * 1024 * 1024 )
+#ifdef DZ_PRINT_VECTOR
+#define print_vector(v) { \
+    debug("%s (%d, %d, %d, %d, %d, %d, %d, %d)", #v, \
+        dz_rm_ofs(_mm_extract_epi16(v, 7)), \
+        dz_rm_ofs(_mm_extract_epi16(v, 6)), \
+        dz_rm_ofs(_mm_extract_epi16(v, 5)), \
+        dz_rm_ofs(_mm_extract_epi16(v, 4)), \
+        dz_rm_ofs(_mm_extract_epi16(v, 3)), \
+        dz_rm_ofs(_mm_extract_epi16(v, 2)), \
+        dz_rm_ofs(_mm_extract_epi16(v, 1)), \
+        dz_rm_ofs(_mm_extract_epi16(v, 0))); \
+}
+#else
+#define print_vector(v)             ;
+#endif
 
-#define DZ_CELL_MIN                 ( INT16_MIN )
-#define DZ_CELL_MAX                 ( INT16_MAX )
-#define DZ_CELL_REBASE_MAX          ( DZ_CELL_MAX - 2 * INT8_MAX )  /* rebased beyond this; a column adds at most the score and the bonus */
+#ifdef DZ_PROTEIN
+dz_static_assert(DZ_MAT_SIZE <= 32);
+#endif
 dz_static_assert(dz_add_ofs(DZ_CELL_MIN) == 0);     /* the vector shifts fill in the minimum */
-
-#define DZ_SCORE_OFS                ( 64 )
-
-/* default encoding: ascii */
-#ifndef DZ_PROTEIN
-#  if !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
-#    define DZ_NUCL_ASCII
-#  endif
-
-#if defined(DZ_NUCL_2BIT) && defined(DZ_QUAL_ADJ)
-#error "Base quality adjustment is only supported in ASCII configuration"
-#endif
-
-/* define DZ_N_AS_UNMATCHING_BASE to penalize Ns, otherwise scores for (x, N) and (N, x) are always set zero */
-// #define DZ_N_AS_UNMATCHING_BASE
-enum dz_alphabet {
-    rA = 0x00, rC = 0x01, rG = 0x02, rT = 0x03, rU = 0x03,
-    qA = 0x00, qC = 0x04, qG = 0x08, qT = 0x0c, qU = 0x0c,
-    #ifdef DZ_N_AS_UNMATCHING_BASE
-        rN = 0x04, qN = 0x02, qS = 0xa0
-    #else
-        rN = 0x90, qN = 0x90, qS = 0xa0     /* pshufb instruction clears the column when the 7-th bit of the index is set */
-    #endif
-};
-#ifdef DZ_FULL_LENGTH_BONUS
-#define dz_end_bonus(_self, _query, _i)            ((_i) / 8 == (_query)->blen - 1 ? (_query)->bonus[8 + ((_i) & 7)] : 0)
-#else
-#define dz_end_bonus(_self, _query, _i)            0
-#endif
-
-/* get the first index of the quals from a packed query (only valid if DZ_QUAL_ADJ is defined) */
-#define dz_quals(_query)                           ( (uint8_t const *) &(_query)->arr[(_query)->arr_end] )
-/* get the base quality adjusted matrix (only valid if DZ_QUAL_ADJ is defined) */
-#define dz_qual_matrix(_self)                      ( (int8_t const *)((_self) + 1) )
-
-#define dz_pair_score(_self, _q, _r, _i)           ( (_self)->matrix[((_r) | (_q)->arr[(_i)]) & 0x1f] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i))
-
-#define dz_qual_adj_pair_score(_self, _q, _r, _i)  ( dz_qual_matrix(_self)[(((uint32_t) dz_quals(_q)[(_i)]) << 5) | ((uint32_t)(_r)) | ((uint32_t)((_q)->arr[(_i)] & 0x1f))] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) )
-
-#define dz_pair_eq(_self, _q, _r, _i)              ( (uint32_t)((_q)->arr[(_i)]) == ((uint32_t)(_r)<<2) )
-
-#else // ! DZ_PROTEIN
-
-/* protein */
-#ifdef DZ_FULL_LENGTH_BONUS
-#define dz_end_bonus(_self, _query, _i)            ((_i) / 8 == (_query)->blen - 1 ? (_query)->bonus[8 + ((_i) & 7)] : 0)
-#else
-#define dz_end_bonus(_self, _query, _i)            0
-#endif
-#define dz_pair_score(_self, _q, _r, _i)    ( (int8_t)((_q)->arr[(_r) * (_q)->blen * L + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i))
-#define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->q[(_i) - 1] & 0x1f) == (uint32_t)(_r) )
-#endif
 
 /* query; preconverted query sequence; blen = roundup(qlen, L) / L; array must have 16-byte-length margin at the tail */
 struct dz_query_s {
@@ -198,26 +166,23 @@ typedef struct dz_query_s dz_query_t;
 dz_static_assert(sizeof(struct dz_query_s) % sizeof(__m128i) == 0);
 
 /* node (reference) */
-struct dz_node_s { int32_t id, len; uint8_t const *ptr; };
+struct dz_node_s {
+    int32_t id, len;
+    uint8_t const *ptr;
+};
 dz_static_assert(sizeof(struct dz_node_s) % sizeof(__m128i) == 0);
-
-/* DP matrix structures */
 
 /*
  * The Dozeu DP matrix for a node looks like:
  * - A head column, containing
  *      - An array of pointers to forefronts for preceeding nodes
  *      - A head cap (same size as a normal cap)
- *  - 0 or more internal columns, which are:
+ * - 0 or more internal columns, which are:
  *      - An array slice of score vector items
- *      - A cap, containing:
- *          - The range of the array slice
- *          - Other data
- *  - A final column, which is:
+ *      - A cap, containing the range of the array slice and other data
+ * - A final column, which is:
  *      - An array slice of score vector items
- *      - A forefront (a special final cap), containing
- *          - The range of the array slice
- *          - Other data
+ *      - A forefront (a special final cap), containing the range of the array slice and other data
  *
  * So, each slice has the cap for the preceeding slice before it, and its own
  * range stored immediately after it. This is because we dynamically stop
@@ -230,16 +195,19 @@ dz_static_assert(sizeof(struct dz_node_s) % sizeof(__m128i) == 0);
  * uninitialized. We call this an "internal bridge".
  */
 
-/* Score vector item. Array of these will be followed by a dz_cap_s, which leads with a range. */
+/* score vectors */
+struct dz_swgv_s {
+    __m128i e, f, s;
 #ifdef DZ_SYMMETRIC_XDROP
-struct dz_swgv_s { __m128i e, f, s, t; };   /* t: max over the cells up to this row and column */
-#else
-struct dz_swgv_s { __m128i e, f, s; };
+    __m128i t;                  /* max over the cells up to this row and column */
 #endif
-/* placed just after every score vector (as part of a cap) to indicate the length */
-struct dz_range_s { uint32_t spos, epos; };
+};
 
-/* A special kind of initial cap. Identical in size to a cap. */
+/* placed just after every score vector (as part of a cap) to indicate the length */
+struct dz_range_s {
+    uint32_t spos, epos;
+};
+
 struct dz_head_s {
     struct dz_range_s r;
     uint32_t rch, n_forefronts;
@@ -247,38 +215,29 @@ struct dz_head_s {
     uint32_t _pad[2];
 };
 
-/* followed by dz_forefront_s; range spos and epos are "shared to" (???) forefront_s */
 struct dz_cap_s {
     struct dz_range_s r;
-    uint32_t rch; int32_t rrem;
-    struct dz_range_s fr; // the range that should continue forward
+    uint32_t rch;
+    int32_t rrem;
+    struct dz_range_s fr;       /* the range that should continue forward */
     uint32_t _pad[2];
 };
-/*
- * A forefront. Appears at the end of a matrix.
- *
- * Is also a special kind of cap.
- */
+
 struct dz_forefront_s {
-    struct dz_range_s r; // the range that applies to the preceding column
+    struct dz_range_s r;        /* the range that applies to the preceding column */
     uint32_t rid;
     int32_t rlen;
-    struct dz_range_s fr; // the range that should continue forward
-    uint32_t rsum, rcnt; int32_t max, inc;
+    struct dz_range_s fr;       /* the range that should continue forward */
+    uint32_t rsum, rcnt;
+    int32_t max, inc;
     uint8_t _pad[8];
     struct dz_query_s const *query;
     struct dz_cap_s const *mcap;
 };
 typedef struct dz_forefront_s dz_forefront_t;
-/*
- * When initializing forefronts, we want to be able to fill in the pad without saying 0s everywhere.
- */
-#define DZ_FOREFRONT_PAD {0, 0, 0, 0, 0, 0, 0, 0}
+#define DZ_FOREFRONT_PAD            { 0, 0, 0, 0, 0, 0, 0, 0 }
 
-/*
- * This holds the forefront for the alignment root, and the x-drop threshold,
- * computed from the max gap length.
- */
+/* the forefront for the alignment root, and the x-drop threshold computed from the max gap length */
 struct dz_alignment_init_s {
     struct dz_forefront_s const *root;
     uint16_t xt;
@@ -293,6 +252,7 @@ dz_static_assert(sizeof(struct dz_head_s) == sizeof(struct dz_cap_s));
 /* the traceback reads fr through head, cap and forefront pointers interchangeably */
 dz_static_assert(offsetof(struct dz_head_s, fr) == offsetof(struct dz_cap_s, fr));
 dz_static_assert(offsetof(struct dz_cap_s, fr) == offsetof(struct dz_forefront_s, fr));
+
 #define dz_swgv(_p)                 ( (struct dz_swgv_s *)(_p) )
 #define dz_cswgv(_p)                ( (struct dz_swgv_s const *)(_p) )
 #define dz_range(_p)                ( (struct dz_range_s *)(_p) )
@@ -303,6 +263,9 @@ dz_static_assert(offsetof(struct dz_cap_s, fr) == offsetof(struct dz_forefront_s
 #define dz_ccap(_p)                 ( (struct dz_cap_s const *)(_p) )
 #define dz_forefront(_p)            ( (struct dz_forefront_s *)(_p) )
 #define dz_cff(_p)                  ( (struct dz_forefront_s const *)(_p) )
+#define dz_is_terminated(_ff)       ( dz_cff(_ff)->r.spos >= dz_cff(_ff)->r.epos )
+#define dz_gt(_ff)                  ( dz_cff(_ff)->inc > 0 )
+#define dz_geq(_ff)                 ( dz_cff(_ff)->mcap != NULL )
 
 /* alignment path */
 struct dz_path_span_s {
@@ -320,30 +283,29 @@ struct dz_alignment_s {
 };
 typedef struct dz_alignment_s dz_alignment_t;
 
-/* context (constants and working buffers) */
+/* header at the beginning of each block of memory used in an arena */
+struct dz_mem_block_s {
+    struct dz_mem_block_s *next;
+    size_t size;
+};
 
-/*
- * Header for a block of memory used in an arena.
- *
- * Exists at the beginning of the block.
- */
-struct dz_mem_block_s { struct dz_mem_block_s *next; size_t size; };
-/*
- * Bookkeeping information for the arena allocator.
- *
- * Exists at the beginning of the first block, just after its block header.
- */
-struct dz_stack_s { struct dz_mem_block_s *curr; uint8_t *top, *end; uint64_t being_allocated; uint64_t reservation_remaining; uint8_t *dz_flush_top; };
-/*
- * Represents a Dozeu memory allocation arena.
- *
- * Exists at the beginning of the arena's first block, and contains its block
- * header and also its stack bookkeeping information.
- */
-struct dz_mem_s { struct dz_mem_block_s blk; struct dz_stack_s stack; };
-/* Compute the number of bytes available to allocate in the current active block of an arena. */
+struct dz_stack_s {
+    struct dz_mem_block_s *curr;
+    uint8_t *top, *end;
+    uint64_t being_allocated;
+    uint64_t reservation_remaining;
+    uint8_t *dz_flush_top;
+};
+
+/* memory arena; exists at the beginning of its first block */
+struct dz_mem_s {
+    struct dz_mem_block_s blk;
+    struct dz_stack_s stack;
+};
+/* the number of bytes available to allocate in the current active block */
 #define dz_mem_stack_rem(_mem)      ( (size_t)((_mem)->stack.end - (_mem)->stack.top) )
 
+/* context (constants and working buffers) */
 struct dz_s {
     int8_t matrix[32];
     uint16_t giv[8], gev[8], div[8], dev[8], riv[8], rev[8];
@@ -352,27 +314,47 @@ struct dz_s {
 typedef struct dz_s dz_t;
 dz_static_assert(sizeof(struct dz_s) % sizeof(__m128i) == 0);
 #define dz_mem(_self)               ( (struct dz_mem_s *)(_self) - 1 )
-/* get the base quality adjusted matrix (only valid if DZ_QUAL_ADJ is defined) */
+
+/* alphabets and scores */
+#ifdef DZ_FULL_LENGTH_BONUS
+#define dz_end_bonus(_self, _query, _i) ( \
+    (_i) / 8 == (_query)->blen - 1 ? (_query)->bonus[8 + ((_i) & 7)] : 0 \
+)
+#else
+#define dz_end_bonus(_self, _query, _i)     0
+#endif
+
+#ifndef DZ_PROTEIN
+enum dz_alphabet {
+    rA = 0x00, rC = 0x01, rG = 0x02, rT = 0x03, rU = 0x03,
+    qA = 0x00, qC = 0x04, qG = 0x08, qT = 0x0c, qU = 0x0c,
+#ifdef DZ_N_AS_UNMATCHING_BASE
+    rN = 0x04, qN = 0x02, qS = 0xa0
+#else
+    /* pshufb instruction clears the column when the 7-th bit of the index is set */
+    rN = 0x90, qN = 0x90, qS = 0xa0
+#endif
+};
+
+/* the first index of the quals in a packed query and the base quality adjusted matrix, only valid with DZ_QUAL_ADJ */
+#define dz_quals(_query)            ( (uint8_t const *)&(_query)->arr[(_query)->arr_end] )
 #define dz_qual_matrix(_self)       ( (int8_t const *)((_self) + 1) )
 
-#define dz_is_terminated(_ff)       ( dz_cff(_ff)->r.spos >= dz_cff(_ff)->r.epos )
-#define dz_gt(_ff)                  ( dz_cff(_ff)->inc > 0 )
-#define dz_geq(_ff)                 ( dz_cff(_ff)->mcap != NULL )
+#define dz_pair_score(_self, _q, _r, _i) ( \
+    (_self)->matrix[((_r) | (_q)->arr[(_i)]) & 0x1f] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) \
+)
+#define dz_qual_adj_pair_score(_self, _q, _r, _i) ( \
+    dz_qual_matrix(_self)[ \
+        (((uint32_t)dz_quals(_q)[(_i)]) << 5) | ((uint32_t)(_r)) | ((uint32_t)((_q)->arr[(_i)] & 0x1f)) \
+    ] - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) \
+)
+#define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->arr[(_i)]) == ((uint32_t)(_r)<<2) )
 
-#ifdef DZ_PRINT_VECTOR
-#define print_vector(v) { \
-    debug("%s (%d, %d, %d, %d, %d, %d, %d, %d)", #v, \
-    dz_rm_ofs(_mm_extract_epi16(v, 7)), \
-    dz_rm_ofs(_mm_extract_epi16(v, 6)), \
-    dz_rm_ofs(_mm_extract_epi16(v, 5)), \
-    dz_rm_ofs(_mm_extract_epi16(v, 4)), \
-    dz_rm_ofs(_mm_extract_epi16(v, 3)), \
-    dz_rm_ofs(_mm_extract_epi16(v, 2)), \
-    dz_rm_ofs(_mm_extract_epi16(v, 1)), \
-    dz_rm_ofs(_mm_extract_epi16(v, 0))); \
-}
-#else
-#define print_vector(v) ;
+#else /* DZ_PROTEIN */
+#define dz_pair_score(_self, _q, _r, _i) ( \
+    (int8_t)((_q)->arr[(_r) * (_q)->blen * L + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) \
+)
+#define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->q[(_i) - 1] & 0x1f) == (uint32_t)(_r) )
 #endif
 
 /**
