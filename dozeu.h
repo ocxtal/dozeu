@@ -1,36 +1,34 @@
 /*
- * Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+ * dozeu.h, SIMD X-drop DP for read-to-graph alignment, started on 2018-03-20 in Kyoto
+ *
+ * Copyright (c) 2018 Hajime Suzuki, The University of Tokyo
+ * Copyright (c) 2020-2022 Jordan M. Eizenga, UC Santa Cruz
+ * Copyright (c) 2020-2023 Adam M. Novak, UC Santa Cruz
+ * Copyright (c) 2026 Muaaz Gul Awan, NVIDIA Corporation
+ * Copyright (c) 2026 Hajime Suzuki, National Cancer Center Research Institute
  *
  * SPDX-License-Identifier: MIT
- */
-
-// $(CC) -O3 -march=native -DMAIN -o dozeu dozeu.c
-//#ifdef DZ_QUAL_ADJ
-//#define DEBUG
-//#endif
-//#define DZ_PRINT_VECTOR
-/**
- * @file dozeu.h
- * @brief SIMD X-drop DP for read-to-graph alignment
  *
- * @author Hajime Suzuki
- * @date 18/03/20 at Kyoto
- * @license MIT
+ * Macros to define before including this file
+ *   DZ_NUCL_ASCII            ASCII nucleotides, ACGTUN in either case (default)
+ *   DZ_NUCL_2BIT             2-bit nucleotides, 0 to 3
+ *   DZ_PROTEIN               residues indexed by their lower 5 bits, scored with a DZ_MAT_SIZE x DZ_MAT_SIZE matrix
+ *   DZ_QUAL_ADJ              base-quality-adjusted scores, ASCII only
+ *   DZ_FULL_LENGTH_BONUS     bonus for reaching the end of the query
+ *   DZ_N_AS_UNMATCHING_BASE  penalize N instead of scoring it zero
+ *   DZ_EXACT_BLAST           X-drop on each cell as in BLAST
+ *   DZ_SYMMETRIC_XDROP       X-drop on each cell, symmetric between the query and the reference
+ *   DZ_CIGAR_OP              path characters for X, =, I and D from the lowest byte, 0x04030201 by default
+ *   dz_cmp_max(x, y)         comparison that updates the max, which decides among ties
+ *   DEBUG, DZ_PRINT_VECTOR   debug output
+ * Sequences need not be terminated with '\0'.
  *
- * @datail
- * minimum requirements:
- *   SSE4.1 (Core 2 / Bobcat or later)
- *   { gcc, clang, icc } x { Linux, Mac OS }
- * input sequence encoding to be either of the three (not required to be terminated with '\0'):
- *   1. {'A','C','G','T','U','a','c','g','t','u'}      (ASCII nucleotide)
- *   2. { 0, 1, 2, 3 }                                 (2-bit nucleotide)
- *   3. { 0, 1, 2, 3, ..., 19 }                        (integer protein)
- *
- * References:
- *   1. BLAST X-drop DP
- *     https://github.com/elucify/blast-docs/wiki/The-Developer's-Guide-to-BLAST (the most datailed document that describes the original X-drop DP algorithm)
- *   2. Myers bit vector (describes vertical (horizontal) tiling)
- *     Gene Myers, A fast bit-vector algorithm for approximate string matching based on dynamic programming, JACM (1999)
+ * References
+ *   1. S. F. Altschul et al., Gapped BLAST and PSI-BLAST: a new generation of protein database search programs,
+ *      Nucleic Acids Res. 25(17), 3389-3402 (1997)
+ *   2. C. Lee, C. Grasso and M. F. Sharlow, Multiple sequence alignment using partial order graphs,
+ *      Bioinformatics 18(3), 452-464 (2002)
+ *   3. GSSW, https://github.com/vgteam/gssw
  */
 
 /* make sure POSIX APIs are properly activated */
