@@ -1045,54 +1045,61 @@ void *dz_mem_stream_right_alloc(
 /* X-drop; per vector by default, per cell against the running max with DZ_EXACT_BLAST */
 #ifdef DZ_EXACT_BLAST
 /* only s is masked; the gaps from a dropped cell are dropped anyway, as the threshold never decreases */
-#define _calc_xkeep(_s, _maxv) ( \
-	_mm_cmpeq_epi16(_mm_subs_epu16(_mm_subs_epu16((_maxv), xtv), (_s)), _mm_setzero_si128()) \
-)
 #define _init_xdrop_consts() \
-	__m128i const bc0v = _mm_set1_epi16(0x0100); \
-	__m128i const onesv = _mm_set1_epi16(-1); \
-	int const xfast = (uint32_t)xt >= (uint32_t)self->giv[0] + (L - 1) * self->gev[0];	/* the cells in a vector cannot drop each other */
-#define _init_xdrop() \
-	__m128i xkeep, nmaxv = _mm_set1_epi16(~dz_add_ofs(w.inc)); \
-	__m128i const xtv = _mm_set1_epi16(xt);
+	__m128i const xtv = _mm_set1_epi16(xt + 1);		/* +1 to always drop -inf */
+#define _init_xdrop()				__m128i maxv = minv, tb = _mm_set1_epi16(dz_add_ofs(w.inc));
+#define _load_tmax()				__m128i t = tb;
+#define _drop_cells(_v)				( _mm_andnot_si128(_mm_cmpeq_epi16(_mm_subs_epu16((_v), _mm_subs_epu16(t, xtv)), _mm_setzero_si128()), (_v)) )
 #define _xdrop_vector(_ts) { \
-	if(dz_likely(xfast)) { \
-		/* complement for phminposuw; ~s <= ~max + X <=> s >= max - X */ \
-		__m128i const tu = _mm_xor_si128(_ts, onesv); \
-		xkeep = _mm_cmpeq_epi16(_mm_subs_epu16(tu, _mm_adds_epu16(nmaxv, xtv)), _mm_setzero_si128()); \
-		nmaxv = _mm_min_epu16(nmaxv, _mm_shuffle_epi8(_mm_minpos_epu16(tu), bc0v)); \
-	} else { \
-		__m128i tm = _mm_max_epu16(_ts, _mm_slli_si128(_ts, 2)); \
-		tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 4)); \
-		tm = _mm_max_epu16(tm, _mm_slli_si128(tm, 8)); \
-		tm = _mm_max_epu16(tm, _mm_xor_si128(nmaxv, onesv)); \
-		nmaxv = _mm_xor_si128(_mm_shuffle_epi8(tm, fbcv), onesv); \
-		xkeep = _calc_xkeep(_ts, tm); \
+	if(dz_unlikely(_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_max_epu16(_ts, t), t)) != 0xffff)) { \
+		t = _mm_max_epu16(t, _ts); \
+		t = _mm_max_epu16(t, _mm_slli_si128(t, 2)); \
+		t = _mm_max_epu16(t, _mm_slli_si128(t, 4)); \
+		t = _mm_max_epu16(t, _mm_slli_si128(t, 8)); \
+		tb = _mm_shuffle_epi8(t, fbcv); \
+		maxv = _mm_max_epu16(maxv, _ts); \
 	} \
-	s = _mm_and_si128(_ts, xkeep); \
+	s = _drop_cells(_ts); \
 }
-#define _is_dropped()				( _mm_movemask_epi8(xkeep) == 0 )
+#define _is_dropped()				( dz_is_all_zero(s) )
+#define _drop_vector(_p)			;
+#define _reaches_below()			( (_mm_extract_epi16(ps, 7) | _mm_extract_epi16(cdp[w.fr.epos - 1].s, 7)) != 0 )
 #define _extend_xdrop() { \
-	if(_mm_movemask_epi8(xkeep) != 0xffff) { break; } \
+	if(_mm_extract_epi16(s, 7) == 0) { break; } \
 	f = _mm_subs_epu16(_mm_max_epu16(f, _mm_subs_epu16(s, giv)), gev8); \
-	xkeep = _calc_xkeep(f, _mm_xor_si128(nmaxv, onesv)); \
-	s = _mm_and_si128(f, xkeep); \
+	s = _drop_cells(f); \
 }
-#define _column_max()				( dz_rm_ofs((uint16_t)~_mm_extract_epi16(nmaxv, 0)) )
+#define _trim_band() { \
+	while(w.fr.spos < w.fr.epos && dz_is_all_zero(cdp[w.fr.spos].s)) { w.fr.spos++; } \
+	while(w.fr.spos < w.fr.epos && dz_is_all_zero(cdp[w.fr.epos - 1].s)) { w.fr.epos--; } \
+}
 #else
 #define _init_xdrop_consts()		;
 #define _init_xdrop() \
 	__m128i maxv = minv; \
-	__m128i const xtv = _mm_set1_epi16(dz_add_ofs(w.inc - xt));	/* next offset == current max thus X-drop threshold is always -xt */
+	__m128i const xtv = _mm_set1_epi16(dz_add_ofs(w.inc - xt));	/* next offset == current max thus X-drop threshold is always -xt */ \
+	uint64_t first_drop = w.fr.epos;
+#define _load_tmax()				;
 #define _xdrop_vector(_ts)			{ maxv = _mm_max_epu16(maxv, _ts); s = _ts; }
 #define _is_dropped()				( dz_is_all_zero(_mm_subs_epu16(s, xtv)) )
-#define _extend_xdrop()				{ f = _mm_subs_epu16(f, gev8); s = _mm_subs_epu16(s, gev8); }
+#define _drop_vector(_p) { \
+	if(dz_unlikely(_is_dropped())) {	/* mark _unlikely to move out of the core loop */ \
+		/* drop either leading or trailing vector, skip the forefront extension when the forefront is clipped */ \
+		pf = _mm_adds_epu16(_mm_shuffle_epi8(f, fbcv), giv);	/* do not open a gap from the dropped cells */ \
+		if((_p) == w.fr.spos) { w.fr.spos++; } else { first_drop = dz_min2((_p), first_drop); } \
+	} else { \
+		first_drop = w.fr.epos;		/* reset the xdrop to indicate that any xdrops we found are not contiguous */ \
+	} \
+}
+#define _reaches_below()			( 1 )
+#define _extend_xdrop()				{ first_drop = w.fr.epos; f = _mm_subs_epu16(f, gev8); s = _mm_subs_epu16(s, gev8); }
+#define _trim_band()				{ w.fr.epos = dz_min2(first_drop, w.fr.epos); }	/* we xdropped a contiguous block of vectors at the end of this column */
+#endif
 #define _column_max() ({ \
 	/* horizontal max by phminposuw on the complement */ \
 	__m128i _t = _mm_minpos_epu16(_mm_xor_si128(maxv, _mm_set1_epi16(-1))); \
 	dz_rm_ofs(0xffff ^ _mm_extract_epi16(_t, 0)); \
 })
-#endif
 
 #define _update_vector(_p) { \
 	__m128i sc = _add_bonus(_p, _calc_score_profile(_p)); \
@@ -1909,23 +1916,13 @@ struct dz_query_s *dz_pack_query(
 	_init_xdrop(); \
 	__m128i const ofs = _mm_set1_epi16(DZ_SCORE_OFS); \
 	/* until the bottommost vertically placed band... */ \
-    uint64_t first_drop = w.fr.epos;\
     /* we want to remember the backward facing range even if we x-drop the forward facing range */ \
     w.r = w.fr; \
 	for(uint64_t p = w.fr.spos; p < w.fr.epos; p++) { \
 		_load_vector(&pdp[p]); \
+		_load_tmax(); \
         _update_vector(p); \
-		if(dz_unlikely(_is_dropped())) {	/* mark _unlikely to move out of the core loop */ \
-			/* drop either leading or trailing vector, skip the forefront extension when the forefront is clipped */ \
-            pf = _mm_adds_epu16(_mm_shuffle_epi8(f, fbcv), giv);	/* do not open a gap from the dropped cells */ \
-			if(p == w.fr.spos) { \
-                w.fr.spos++; \
-            } else { \
-                first_drop = dz_min2(p, first_drop); \
-            } \
-        } else { \
-            first_drop = w.fr.epos; /* reset the xdrop to indicate that any xdrops we found are not contiguous */ \
-        } \
+		_drop_vector(p); \
 		_store_vector(&cdp[p]); \
 	} \
     /* \
@@ -1933,21 +1930,18 @@ struct dz_query_s *dz_pack_query(
      * at the end of this column are dropped: the last cell of the previous column may still be alive, and its \
      * diagonal successor is the first cell of the vector just above the band. \
      */ \
-	if(w.fr.epos < query->blen) { \
+	if(w.fr.epos < query->blen && _reaches_below()) { \
 		/* forefront extension; clip the column length if too long */ \
+		_load_tmax(); \
 		__m128i e = minv, s = minv; _update_vector(w.fr.epos); \
 		uint64_t const ext_end = dz_min2(query->blen, w.fr.epos + max_ext);	/* within the reservation */ \
 		do { \
 			if(_is_dropped()) { break; } \
             _store_vector(&cdp[w.fr.epos]); w.fr.epos++; w.r.epos++; \
-            first_drop = w.fr.epos; \
 			_extend_xdrop(); \
 		} while(w.fr.epos < ext_end); \
 	} \
-    if (first_drop < w.fr.epos) { \
-        /* we xdropped a contiguous block of vectors at the end of this column */\
-        w.fr.epos = first_drop; \
-    } \
+	_trim_band(); \
 	/* create cap object that contains [spos, epos) range (for use in the traceback routine), adding forward range since that is now used for traceback*/ \
 	struct dz_cap_s *cap = _end_column(cdp, w.r.spos, w.r.epos, w.fr); \
 	int32_t inc = _column_max(); \
@@ -2078,12 +2072,16 @@ struct dz_forefront_s const *dz_scan(
 #undef _load_vector
 #undef _update_vector
 #undef _store_vector
-#undef _calc_xkeep
 #undef _init_xdrop_consts
 #undef _init_xdrop
+#undef _load_tmax
+#undef _drop_cells
 #undef _xdrop_vector
 #undef _is_dropped
+#undef _drop_vector
+#undef _reaches_below
 #undef _extend_xdrop
+#undef _trim_band
 #undef _column_max
 
 #undef _merge_column
