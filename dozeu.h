@@ -94,6 +94,8 @@ extern "C" {
 /* rebased beyond this; a column adds at most the score and the bonus */
 #define DZ_CELL_REBASE_MAX          ( DZ_CELL_MAX - 2 * INT8_MAX )
 #define DZ_SCORE_OFS                ( 64 )
+/* leaves room to drop the minimum cell even after a match is added */
+#define DZ_XT_MAX                   ( INT16_MAX - DZ_SCORE_OFS )
 
 /* utils */
 #define dz_pp_cat_intl(x, y)        x##y
@@ -1141,6 +1143,7 @@ struct dz_s *_dz(init_intl)(
 {
     dz_assert(gap_open > 0 && gap_extend > 0 && del_open > 0 && del_extend > 0);
     dz_assert(gap_extend <= DZ_CELL_REBASE_MAX / 8);
+    dz_assert(gap_open + 7 * gap_extend <= INT16_MAX);      /* the root column has at least eight cells */
     /* scores must fit in int8 with DZ_SCORE_OFS added */
 #ifdef DZ_PROTEIN
     _assert_scores(score_matrix, DZ_MAT_SIZE * DZ_MAT_SIZE);
@@ -1259,7 +1262,7 @@ struct dz_alignment_init_s dz_align_init(
 
     dz_assert(max_gap_len > 0);
     dz_assert(
-        dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= INT16_MAX
+        dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= DZ_XT_MAX
     );
     int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
 
@@ -1394,7 +1397,10 @@ void _dz(flush)(
 }
 
 #ifdef DZ_FULL_LENGTH_BONUS
-#define _set_bonus(_q)              { (_q)->bonus[L + (qlen % L)] = full_length_bonus; }
+#define _set_bonus(_q) { \
+    dz_assert(full_length_bonus >= 0); \
+    (_q)->bonus[L + (qlen % L)] = full_length_bonus; \
+}
 #else
 #define _set_bonus(_q)              ;
 #endif
@@ -1705,7 +1711,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     uint16_t init_s)
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
-    dz_assert(xt <= INT16_MAX);
+    dz_assert(xt <= DZ_XT_MAX);
     if(query == NULL || forefronts == NULL || n_forefronts == 0 || (ref == NULL && rlen != 0)) { return(NULL); }
     for(size_t i = 0; i < n_forefronts; i++) {
         if(forefronts[i] == NULL) { return(NULL); }

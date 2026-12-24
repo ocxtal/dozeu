@@ -99,7 +99,8 @@ Define these before including `dozeu.h`.
 
 ## Limitations
 
-* Scores in the matrix must be in [-64, 63], and the X-drop threshold at most 32767.
+* Scores in the matrix must be in [-64, 63], and the full-length bonus must not be negative.
+* `gap_open + 7 * gap_extend` must be at most 32767, and the X-drop threshold at most 32703.
 * `dz_scan` cannot handle long queries. The query length times the match score must stay below about 32000. `dz_extend` has no such limit.
 * Vectors are 128 bits wide. Wider SIMD is not used.
 
