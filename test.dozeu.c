@@ -583,7 +583,7 @@ static void test_extend_xdrop_cell(void) {
 	static int8_t const score_matrix[16] = {
 		4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4
 	};
-#ifdef DZ_EXACT_BLAST
+#if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
 	int32_t const score = 21, ref_length = 11, query_length = 10;
 #else
 	int32_t const score = 18, ref_length = 7, query_length = 7;
@@ -608,6 +608,35 @@ static void test_extend_xdrop_cell(void) {
 
 	dz_destroy(dz);
 }
+
+#ifdef DZ_SYMMETRIC_XDROP
+/* the score does not change when the query and the reference are swapped */
+static void test_extend_xdrop_symmetric(void) {
+	char const *a = dz_ut_sel("CGCGCGTATTTAAGTATCCTATTTGA", "\x1\x2\x1\x2\x1\x2\x3\x0\x3\x3\x3\x0\x0\x2\x3\x0\x3\x1\x1\x3\x0\x3\x3\x3\x2\x0", "");
+	char const *b = dz_ut_sel("CGCGCTTAAGTATTTGAGCACTATTTGA", "\x1\x2\x1\x2\x1\x3\x3\x0\x0\x2\x3\x0\x3\x3\x3\x2\x0\x2\x1\x0\x1\x3\x0\x3\x3\x3\x2\x0", "");
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 4);
+	struct dz_query_s const *q = dz_pack_query(dz, a,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		26);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, b, 28, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 17);
+
+	q = dz_pack_query(dz, b,
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		28);
+	forefront = dz_extend(dz, q, &aln_init.root, 1, a, 26, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 17);
+
+	dz_destroy(dz);
+}
+#endif
 #endif
 
 /* the root is longer than the query; merging it must not write past the column at the end of the arena block */
@@ -724,6 +753,9 @@ int main(void)
 	test_extend_query_tail();
 	test_extend_long_ins();
 	test_extend_xdrop_cell();
+#ifdef DZ_SYMMETRIC_XDROP
+	test_extend_xdrop_symmetric();
+#endif
 #endif
 #ifdef DZ_PROTEIN
 	test_extend_reverse_query();

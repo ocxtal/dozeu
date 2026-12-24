@@ -66,6 +66,8 @@ Define `DZ_QUAL_ADJ` before including `dozeu.h` to use the quality-adjusted API.
 
 Define `DZ_EXACT_BLAST` to test the X-drop on each cell as BLAST's `Blast_SemiGappedAlign` does.
 
+Define `DZ_SYMMETRIC_XDROP` to test the X-drop on each cell symmetrically between the query and the reference.
+
 Build and run the examples with:
 
 ```
