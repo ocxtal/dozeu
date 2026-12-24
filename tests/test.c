@@ -823,6 +823,26 @@ static void test_extend_bonus(void) {
 	dz_destroy(dz);
 }
 
+#if !defined(DZ_PROTEIN) && !defined(DZ_EXACT_BLAST) && !defined(DZ_SYMMETRIC_XDROP)
+static void test_scan_leading_drop(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", ""), 40, 10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_scan(dz, q, &aln_init.root, 1,
+		dz_ut_sel("TTTTTACGTACGTAG", "\x3\x3\x3\x3\x3\x0\x1\x2\x3\x0\x1\x2\x3\x0\x2", ""), 15, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 34);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 34);
+	assert(strcmp((char const *)aln->path, "\x03\x03\x03\x03\x03\x03\x03\x02\x02\x02") == 0);
+
+	dz_destroy(dz);
+}
+#endif
+
 #ifdef DZ_PROTEIN
 /* the reverse-packed query (negative length) aligns as the forward one */
 static void test_extend_reverse_query(void) {
@@ -1005,6 +1025,9 @@ int main(void)
 	test_trace_head_ins();
 	test_scan();
 	test_extend_bonus();
+#if !defined(DZ_PROTEIN) && !defined(DZ_EXACT_BLAST) && !defined(DZ_SYMMETRIC_XDROP)
+	test_scan_leading_drop();
+#endif
 #ifdef DZ_QUAL_ADJ
 	test_qual_adj_extend();
 	test_qual_adj_asym();

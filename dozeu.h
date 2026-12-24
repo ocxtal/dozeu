@@ -1863,7 +1863,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
             w, pdp, rch, rrem, rebase, dz_min2(max_ext, query->blen - w.fr.epos));
         w.max += rebase; w.inc -= rebase;
 
-        __m128i f = minv, ps = _mm_set1_epi16(dz_add_ofs(init_s)), pf = minv;
+        __m128i f = minv, ps = w.fr.spos == 0 ? _mm_set1_epi16(dz_add_ofs(init_s)) : minv, pf = minv;
         _init_xdrop();
         __m128i const ofs = _mm_set1_epi16(DZ_SCORE_OFS);
         /* we want to remember the backward facing range even if we x-drop the forward facing range */
