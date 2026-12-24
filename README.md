@@ -64,6 +64,8 @@ struct dz_s *dz = dz_asym_init(
 
 Define `DZ_QUAL_ADJ` before including `dozeu.h` to use the quality-adjusted API. Score matrices are supplied to `dz_qual_adj_init` or `dz_qual_adj_asym_init`, and qualities are supplied to the `dz_qual_adj_pack_query*` functions.
 
+Define `DZ_EXACT_BLAST` to test the X-drop on each cell as BLAST's `Blast_SemiGappedAlign` does.
+
 Build and run the examples with:
 
 ```
@@ -81,7 +83,7 @@ The query is packed into SIMD-width blocks before alignment, and a score profile
 
 Each graph node is extended from an array of preceding forefronts. Incoming DP vectors are merged cell by cell, then extended across the node's reference sequence. A negative reference length scans the reverse complement from the supplied end pointer.
 
-X-drop is tested per vector. A vector is removed only when all its cells fall outside the threshold. Forefronts keep separate ranges for forward extension and traceback so that a dropped traceback range does not incorrectly change later extension.
+X-drop is tested on each vector of eight cells, and a vector is dropped when all its cells fall below the max of the previous columns minus X. With `DZ_EXACT_BLAST`, each cell is tested against the running max, as in BLAST.
 
 DP cells use a biased unsigned 16-bit representation. This retains the original score range while making saturated SIMD arithmetic handle the lower boundary correctly.
 
