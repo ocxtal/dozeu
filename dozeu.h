@@ -57,13 +57,14 @@ extern "C" {
 #include <stddef.h>
 #include <string.h>
 
+#if defined(DZ_QUAL_ADJ) && (defined(DZ_PROTEIN) || defined(DZ_NUCL_2BIT))
+#  error "Base quality adjustment is only supported in ASCII configuration"
+#endif
+
 #ifndef DZ_INCLUDE_ONCE
 
 #if !defined(DZ_PROTEIN) && !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
 #  define DZ_NUCL_ASCII
-#endif
-#if !defined(DZ_PROTEIN) && defined(DZ_NUCL_2BIT) && defined(DZ_QUAL_ADJ)
-#  error "Base quality adjustment is only supported in ASCII configuration"
 #endif
 #if defined(DZ_EXACT_BLAST) && defined(DZ_SYMMETRIC_XDROP)
 #  error "DZ_EXACT_BLAST and DZ_SYMMETRIC_XDROP are exclusive"
