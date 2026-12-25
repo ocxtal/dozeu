@@ -13,7 +13,7 @@
  *
  * Macros to define before including this file
  *   DZ_NUCL_ASCII            ASCII nucleotides, ACGTUN in either case (default)
- *   DZ_NUCL_2BIT             2-bit nucleotides, 0 to 3
+ *   DZ_NUCL_2BIT             2-bit nucleotides, 0 to 3, and N for 4 or more
  *   DZ_PROTEIN               residues indexed by their lower 5 bits, scored with a DZ_MAT_SIZE x DZ_MAT_SIZE matrix
  *   DZ_QUAL_ADJ              base-quality-adjusted scores, ASCII only
  *   DZ_FULL_LENGTH_BONUS     bonus for reaching the end of the query
@@ -870,10 +870,19 @@ void *dz_mem_stream_right_alloc(
 #define _add_bonus(_i, _v)          ( (_v) )
 #endif
 
+/* index of the conversion tables */
+#ifdef DZ_NUCL_ASCII
+#define _base_idx(_c)               ( (uint8_t)(_c) & 0x0f )
+#define _base_idx_vector(_v)        ( _mm_and_si128((_v), _mm_set1_epi8(0x0f)) )
+#else /* DZ_NUCL_2BIT */
+#define _base_idx(_c)               ( dz_min2((uint8_t)(_c), 4) )
+#define _base_idx_vector(_v)        ( _mm_min_epu8((_v), _mm_set1_epi8(4)) )
+#endif
+
 #ifdef DZ_QUAL_ADJ
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
-    uint32_t rch = conv[_rt[-_rrem] & 0x0f]; \
+    uint32_t rch = conv[_base_idx(_rt[-_rrem])]; \
     uint8_t const *parr = (_query)->arr; \
     uint8_t const *qarr = dz_quals(_query); \
     __m128i const rv = _mm_set1_epi8(rch);
@@ -915,16 +924,11 @@ void *dz_mem_stream_right_alloc(
     sc; \
 })
 #else
-#if defined(DZ_NUCL_ASCII)
+#ifndef DZ_PROTEIN
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
-    uint32_t rch = conv[_rt[-_rrem] & 0x0f]; \
+    uint32_t rch = conv[_base_idx(_rt[-_rrem])]; \
     int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch > rT ? 4 : rch))];
-#elif defined(DZ_NUCL_2BIT)
-#define _init_rch(_query, _rt, _rrem) \
-    _init_bonus(_query); \
-    uint32_t rch = dir < 0 ? _rt[-_rrem] : (_rt[-_rrem] ^ 0x03); \
-    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch & 0x03))];
 #else /* DZ_PROTEIN */
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
@@ -1438,13 +1442,7 @@ void _dz(flush)(
 }
 
 /* score profile: a row of int8 scores per reference base, placed at arr_end */
-#ifndef DZ_PROF_ROWS
-#  ifdef DZ_NUCL_ASCII
-#    define DZ_PROF_ROWS            ( 5 )       /* A, C, G, T, N */
-#  else
-#    define DZ_PROF_ROWS            ( 4 )       /* A, C, G, T */
-#  endif
-#endif
+#define DZ_PROF_ROWS                ( 5 )       /* A, C, G, T, N */
 
 #define _build_profile(_q, _pack_size) { \
     static uint8_t const prof_rch[8] = { rA, rC, rG, rT, rN, 0, 0, 0 }; \
@@ -1501,15 +1499,14 @@ struct dz_query_s *_dz(pack_query_forward)(
 #ifdef DZ_NUCL_ASCII
         0, qA, 0, qC, qT, qU, 0, qG, 0, 0, 0, 0, 0, 0, qN, 0
 #else /* DZ_NUCL_2BIT */
-        qA, qC, qG, qT, qN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, qN
+        qA, qC, qG, qT, qN
 #endif
     };
-    __m128i const fv = _mm_set1_epi8(0x0f);
     __m128i const cv = _mm_load_si128((__m128i const *)conv);
     _pack_row(q->arr, 0,
         _mm_set1_epi8((int8_t)qN),
-        _mm_shuffle_epi8(cv, _mm_and_si128(_load_forward(query), fv)),
-        conv[(uint8_t)query[i] & 0x0f],
+        _mm_shuffle_epi8(cv, _base_idx_vector(_load_forward(query))),
+        conv[_base_idx(query[i])],
         qS
     );
 #ifdef DZ_QUAL_ADJ
@@ -1546,18 +1543,17 @@ struct dz_query_s *_dz(pack_query_reverse)(
 #ifdef DZ_NUCL_ASCII
         0, qT, 0, qG, qA, qA, 0, qC, 0, 0, 0, 0, 0, 0, qN, 0
 #else /* DZ_NUCL_2BIT */
-        qT, qG, qC, qA, qN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, qN
+        qT, qG, qC, qA, qN
 #endif
     };
     static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
         15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
     };
-    __m128i const fv = _mm_set1_epi8(0x0f);
     __m128i const cv = _mm_load_si128((__m128i const *)conv), rv = _mm_load_si128((__m128i const *)rev);
     _pack_row(q->arr, 0,
         _mm_set1_epi8((int8_t)qN),
-        _mm_shuffle_epi8(_mm_shuffle_epi8(cv, _mm_and_si128(_load_reverse(query), fv)), rv),
-        conv[(uint8_t)query[qlen - 1 - i] & 0x0f],
+        _mm_shuffle_epi8(_mm_shuffle_epi8(cv, _base_idx_vector(_load_reverse(query))), rv),
+        conv[_base_idx(query[qlen - 1 - i])],
         qS
     );
 #ifdef DZ_QUAL_ADJ
@@ -1718,14 +1714,19 @@ struct dz_forefront_s const *_dz(extend_intl)(
     }
     if(rlen == 0 && n_forefronts == 1) { return(forefronts[0]); }   /* no need to merge incoming vectors */
 
-#ifdef DZ_NUCL_ASCII
+#ifndef DZ_PROTEIN
     /*
      * @ABC_DEFG_HIJK_LMNO
      * PQRS_TUVW_XYZ
      */
     static uint8_t const conv_fr[32] __attribute__(( aligned(16) )) = {
+#ifdef DZ_NUCL_ASCII
         0, rA, 0, rC, rT, rU, 0, rG, 0, 0, 0, 0, 0, 0, rN, 0,
         0, rT, 0, rG, rA, rA, 0, rC, 0, 0, 0, 0, 0, 0, rN, 0
+#else /* DZ_NUCL_2BIT */
+        rA, rC, rG, rT, rN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        rT, rG, rC, rA, rN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+#endif
     };
 
     /* create conversion table (accessed by indirect %rbp) */
@@ -2170,6 +2171,8 @@ _trace_head:;
 #undef _set_bonus
 #undef _load_forward
 #undef _load_reverse
+#undef _base_idx
+#undef _base_idx_vector
 #undef _pack_row
 #undef _build_profile
 #undef _tail_rows
