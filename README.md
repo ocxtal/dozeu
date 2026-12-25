@@ -72,8 +72,9 @@ dz_destroy(dz);
 * The caller visits the nodes of the target graph in topological order and chooses the forefront to trace from.
 * `dz_trace` returns NULL if there is no positive-scoring path. Functions that return a pointer also return NULL on invalid input.
 * `dz_align_init` takes the longest gap to allow. The X-drop threshold `xt` is `gap_open + gap_extend * max_gap_len`.
+* The input arrays must stay valid until `dz_trace` returns.
 * Queries, forefronts, and alignments live in the context and are invalidated by `dz_flush`. `dz_trim` releases the memory retained after a flush.
-* `dz_scan` takes the same arguments as `dz_extend` and lets the alignment start at any position in the target. Use it to find the best starting point when there is no seed.
+* `dz_scan` is `dz_extend` without the head gap penalty on the target side. Use it when the start position is unknown. Its forefronts cannot be passed to `dz_extend`.
 * A negative length makes `dz_pack_query` and `dz_extend` read the query or the target sequence backwards from the given end pointer, complemented for nucleotides.
 * `dz_asym_init` takes separate insertion and deletion penalties.
 
