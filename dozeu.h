@@ -57,20 +57,20 @@ extern "C" {
 #include <stddef.h>
 #include <string.h>
 
-#if defined(DZ_QUAL_ADJ) && (defined(DZ_PROTEIN) || defined(DZ_NUCL_2BIT))
-#  error "Base quality adjustment is only supported in ASCII configuration"
-#endif
-
-#ifndef DZ_INCLUDE_ONCE
-
 #if !defined(DZ_PROTEIN) && !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
 #  define DZ_NUCL_ASCII
+#endif
+#if defined(DZ_QUAL_ADJ) && (defined(DZ_PROTEIN) || defined(DZ_NUCL_2BIT))
+#  error "Base quality adjustment is only supported in ASCII configuration"
 #endif
 #if defined(DZ_EXACT_BLAST) && defined(DZ_SYMMETRIC_XDROP)
 #  error "DZ_EXACT_BLAST and DZ_SYMMETRIC_XDROP are exclusive"
 #endif
 #if defined(DZ_PROTEIN) && !defined(DZ_MAT_SIZE)
 #  define DZ_MAT_SIZE               ( 32 )
+#endif
+#if defined(DZ_PROTEIN) && DZ_MAT_SIZE > 32
+#  error "DZ_MAT_SIZE must be at most 32"
 #endif
 #ifndef DZ_CIGAR_OP
 #  define DZ_CIGAR_OP               0x04030201
@@ -82,6 +82,8 @@ extern "C" {
 #ifndef dz_assert
 #  define dz_assert(expr)           assert(expr)
 #endif
+
+#ifndef DZ_INCLUDE_ONCE
 
 #define DZ_NUM_QUAL_SCORES          ( 64 )
 #define DZ_QUAL_MATRIX_SIZE         ( 16 * DZ_NUM_QUAL_SCORES )
@@ -156,9 +158,6 @@ extern "C" {
 #define print_vector(v)             ;
 #endif
 
-#ifdef DZ_PROTEIN
-dz_static_assert(DZ_MAT_SIZE <= 32);
-#endif
 dz_static_assert(dz_add_ofs(DZ_CELL_MIN) == 0);     /* the vector shifts fill in the minimum */
 
 /* query; preconverted query sequence; blen = roundup(qlen, L) / L; array must have 16-byte-length margin at the tail */
