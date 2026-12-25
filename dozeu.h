@@ -1113,7 +1113,7 @@ void *dz_mem_stream_right_alloc(
 #endif
 
 #if defined(DZ_PROTEIN)
-#define _calc_context_size()        ( sizeof(struct dz_s) + DZ_MAT_SIZE * DZ_MAT_SIZE + 2 * sizeof(__m128i) )
+#define _calc_context_size()        ( sizeof(struct dz_s) + dz_roundup(DZ_MAT_SIZE * DZ_MAT_SIZE, sizeof(__m128i)) + 2 * sizeof(__m128i) )
 #elif defined(DZ_QUAL_ADJ)
 #define _calc_context_size()        ( sizeof(struct dz_s) + 2 * DZ_QUAL_MATRIX_SIZE )
 #else
