@@ -165,6 +165,7 @@ struct dz_query_s {
     uint32_t blen;
     uint32_t arr_end;
     char const *q;
+    uint32_t qlen, _pad[3];
     int16_t bonus[16];
     uint8_t arr[];
 };
@@ -1081,6 +1082,18 @@ void *dz_mem_stream_right_alloc(
 }
 #endif
 
+#define _column_max_in_query() ({ \
+    __m128i const tailv = _mm_cmpgt_epi16( \
+        _mm_set1_epi16(query->qlen % L + 1), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7) \
+    ); \
+    __m128i mv = minv; \
+    for(uint64_t p = w.r.spos; p < w.r.epos; p++) { \
+        __m128i const s = _mm_load_si128(&cdp[p].s); \
+        mv = _mm_max_epu16(mv, p == query->blen - 1 ? _mm_and_si128(s, tailv) : s); \
+    } \
+    _hmax_vector(mv); \
+})
+
 /* updates e, f, s, ps and pf; maxv through _xdrop_vector */
 #define _update_vector(_p) { \
     __m128i sc = _add_bonus(_p, _calc_score_profile(_p)); \
@@ -1473,6 +1486,7 @@ void _dz(flush)(
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
         .arr_end = (uint32_t)(_pack_size), \
         .q = query, \
+        .qlen = (uint32_t)qlen, \
         .bonus = { 0 } \
     }; \
     _set_bonus(q); \
@@ -1597,6 +1611,7 @@ struct dz_query_s *_dz(pack_query_reverse)(
     *q = (struct dz_query_s){ \
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
         .q = query, \
+        .qlen = (uint32_t)qlen, \
         .bonus = { 0 } \
     }; \
     _set_bonus(q); \
@@ -1855,6 +1870,8 @@ struct dz_forefront_s const *_dz(extend_intl)(
 
         struct dz_cap_s *cap = _end_column(w.r.spos, w.r.epos, w.fr);
         int32_t inc = _column_max();
+        /* in dz_scan, the cells past the query end may exceed the max of the node */
+        if(init_s == 0 && w.r.epos == query->blen && dz_cmp_max(inc, w.inc)) { inc = _column_max_in_query(); }
         /* the actual score (absolute score accumulated from the origin) is expressed as max + inc */
         if(dz_cmp_max(inc, w.inc)) { w.inc = inc; w.mcap = cap; }
         pdp = cdp;
@@ -2160,6 +2177,7 @@ _trace_head:;
 #undef _trim_band
 #undef _has_max
 #undef _drop_cells
+#undef _column_max_in_query
 #undef _update_vector
 #undef _dz
 #undef _qual_arg
