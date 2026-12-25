@@ -60,6 +60,9 @@ extern "C" {
 #if !defined(DZ_PROTEIN) && !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
 #  define DZ_NUCL_ASCII
 #endif
+#if defined(DZ_NUCL_ASCII) + defined(DZ_NUCL_2BIT) + defined(DZ_PROTEIN) > 1
+#  error "DZ_NUCL_ASCII, DZ_NUCL_2BIT, and DZ_PROTEIN are exclusive"
+#endif
 #if defined(DZ_QUAL_ADJ) && (defined(DZ_PROTEIN) || defined(DZ_NUCL_2BIT))
 #  error "Base quality adjustment is only supported in ASCII configuration"
 #endif
