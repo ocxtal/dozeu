@@ -87,7 +87,7 @@ Define these before including `dozeu.h`.
 | Macro | Effect |
 | --- | --- |
 | `DZ_NUCL_ASCII` (default) | `ACGTUN` input in either case. A pair with N scores zero. |
-| `DZ_NUCL_2BIT` | Input encoded as 0 to 3. |
+| `DZ_NUCL_2BIT` | Input encoded as 0 to 3. 4 or more is N. |
 | `DZ_PROTEIN` | Residues index a 32 x 32 matrix by their lower 5 bits, so ASCII letters work as they are. |
 | `DZ_FULL_LENGTH_BONUS` | Adds a bonus argument to the query packers, awarded when the query end is reached. |
 | `DZ_QUAL_ADJ` | Renames the API to `dz_qual_adj_*`, which takes 64 additional score matrices, one for each base quality, and the qualities of the query. ASCII only. |

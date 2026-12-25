@@ -596,16 +596,19 @@ static void test_extend_n(void) {
 	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x01\x02\x02\x02\x02\x02") == 0);
 	assert(aln->match_count == 9 && aln->mismatch_count == 1 && aln->ins_count == 0 && aln->del_count == 0);
 
-#ifdef DZ_NUCL_ASCII
 	/* N on the reference side */
-	q = dz_pack_query(dz, "ACGTACGTAC",
+	q = dz_pack_query(dz, dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", ""),
 #ifdef DZ_FULL_LENGTH_BONUS
 		0,
 #endif
 		10);
-	forefront = dz_extend(dz, q, &aln_init.root, 1, "ACGTNCGTAC", 10, 2, aln_init.xt);
+	forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTNCGTAC", "\x0\x1\x2\x3\x4\x1\x2\x3\x0\x1", ""), 10, 2, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 18);
-#endif
+
+	aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 18);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x01\x02\x02\x02\x02\x02") == 0);
 
 	dz_destroy(dz);
 }
