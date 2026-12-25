@@ -1059,7 +1059,7 @@ void *dz_mem_stream_right_alloc(
         t = _mm_max_epu16(t, _ts); \
         _prefix_max(t); \
         tb = _mm_shuffle_epi8(t, fbcv); \
-        maxv = _mm_max_epu16(maxv, _ts); \
+        maxv = _mm_max_epu16(maxv, _drop_cells(_ts)); \
     } \
     s = _drop_cells(_ts); \
 }
