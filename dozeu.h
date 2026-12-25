@@ -1785,6 +1785,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
         }
         for(size_t i = 0; i < n_forefronts; i++) {
             debug("Add column %zu", i);
+            if(init_s != 0 && adj[i] > UINT16_MAX) { continue; }    /* all the cells are dropped */
             struct dz_swgv_s const *tdp = dz_cswgv(forefronts[i]) - forefronts[i]->r.epos;
             __m128i const adjv = _mm_set1_epi16(init_s == 0 ? 0 : adj[i]);
             /* the forefront may extend past the query end (e.g. the root), where the merged column is clipped */
@@ -1961,14 +1962,14 @@ uint64_t dz_calc_max_pos(
 /* updates pcap */
 #define _find_forefront(_l) { \
     struct dz_forefront_s const **forefront_arr = (struct dz_forefront_s const **)pcap; \
-    uint16_t prev_score = _s(_l, cap, idx) + pcap->r.spos;      /* adj */ \
+    uint32_t prev_score = _s(_l, cap, idx) + pcap->r.spos;      /* adj */ \
     size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
-    debug("merging vector, %s(%d), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
+    debug("merging vector, %s(%u), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
     for(size_t i = 0; i < n_forefronts; i++) { \
         struct dz_forefront_s const *ff = forefront_arr[-((int64_t)n_forefronts) + i]; \
         pcap = dz_ccap(ff); \
-        debug("i(%zu), %s(%d, %d), max(%d), inc(%d), [%u, %u)", \
-            i, #_l, prev_score, (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), \
+        debug("i(%zu), %s(%u, %u), max(%d), inc(%d), [%u, %u)", \
+            i, #_l, prev_score, (uint32_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), \
             ff->max, ff->inc, ff->r.spos, ff->r.epos); \
         /* else out of band columns may be merged incorrectly */ \
         if(!_in_band(pcap, idx)) { \
@@ -1976,8 +1977,8 @@ uint64_t dz_calc_max_pos(
             continue; \
         } \
         /* adj[i] = w.max - (ffs[i]->max - ffs[i]->inc); base = max - inc */ \
-        if(prev_score == (uint16_t)(_s(_l, pcap, idx) + (ff->max - ff->inc))) { \
-            debug("found, i(%zu), id(%u), prev_score(%d), score(%d), max(%d), inc(%d)", \
+        if(prev_score == (uint32_t)(_s(_l, pcap, idx) + (ff->max - ff->inc))) { \
+            debug("found, i(%zu), id(%u), prev_score(%u), score(%d), max(%d), inc(%d)", \
                 i, dz_cff(pcap)->rid, prev_score, _s(_l, pcap, idx), ff->max, ff->inc); \
             break; \
         } \

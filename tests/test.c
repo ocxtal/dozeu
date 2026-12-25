@@ -555,6 +555,24 @@ static void test_extend_long(void) {
 	free(seq);
 }
 
+/* a merged node takes the better of the branches, however far apart their scores are */
+static void test_extend_merge_long(void) {
+	static char seq[32770];
+	memset(seq, dz_ut_sel('A', 0, 'A'), sizeof(seq));
+
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_query_s const *q = dz_pack_query(dz, seq, 0, sizeof(seq));
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefronts[3] = { NULL };
+	forefronts[0] = dz_extend(dz, q, &aln_init.root, 1, seq, sizeof(seq), 1, aln_init.xt);
+	forefronts[1] = dz_extend(dz, q, &aln_init.root, 1, seq, 1, 2, aln_init.xt);
+	forefronts[2] = dz_extend(dz, q, forefronts, 2, seq, 100, 3, aln_init.xt);
+	assert(forefronts[0]->max == dz_ut_sel(65540, 65540, 131080));
+	assert(forefronts[2]->max == dz_ut_sel(65540, 65540, 131080));
+
+	dz_destroy(dz);
+}
+
 #ifndef DZ_PROTEIN
 /* N scores zero against any base */
 static void test_extend_n(void) {
@@ -1080,6 +1098,7 @@ int main(void)
 	test_extend_xdrop_boundary();
 #endif
 	test_extend_long();
+	test_extend_merge_long();
 #ifndef DZ_PROTEIN
 	test_extend_n();
 	test_extend_query_tail();
