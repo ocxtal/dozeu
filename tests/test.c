@@ -926,6 +926,29 @@ static void test_scan_leading_drop(void) {
 }
 #endif
 
+#ifndef DZ_PROTEIN
+/* the path ends within the query even if the entire query is consumed in the previous node */
+static void test_scan_query_end(void) {
+	static int8_t const score_matrix[16] = {
+		20, -40, -40, -40, -40, 20, -40, -40, -40, -40, 20, -40, -40, -40, -40, 20
+	};
+	struct dz_s *dz = dz_init(score_matrix, 70, 5);
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", ""), 0, 10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_scan(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", ""), 10, 1, aln_init.xt);
+	forefront = dz_scan(dz, q, &forefront, 1, dz_ut_sel("T", "\x3", ""), 1, 2, aln_init.xt);
+	assert(forefront->max == 125);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 125 && aln->query_length == 10);
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02\x02\x02\x04") == 0);
+
+	dz_destroy(dz);
+}
+#endif
+
 #ifdef DZ_PROTEIN
 /* the reverse-packed query (negative length) aligns as the forward one */
 static void test_extend_reverse_query(void) {
@@ -1121,6 +1144,9 @@ int main(void)
 	test_null_input();
 	test_trace_head_ins();
 	test_scan();
+#ifndef DZ_PROTEIN
+	test_scan_query_end();
+#endif
 	test_extend_bonus();
 #if !defined(DZ_PROTEIN) && !defined(DZ_EXACT_BLAST) && !defined(DZ_SYMMETRIC_XDROP)
 	test_scan_leading_drop();
