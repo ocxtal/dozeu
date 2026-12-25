@@ -1417,6 +1417,7 @@ void _dz(flush)(
 /*
  * packed sequence object is allocated inside the context so freed by dz_flush.
  * The packers return NULL if the query (or the qualities) is NULL and qlen is not zero.
+ * The query and the qualities must stay valid until dz_trace returns.
  */
 #ifndef DZ_PROTEIN
 
@@ -1870,6 +1871,8 @@ struct dz_forefront_s const *_dz(extend_intl)(
  *
  * They return NULL if n_forefronts is zero, or if the query, the reference, or any of the forefronts is NULL. The
  * reference can be NULL when rlen is zero.
+ *
+ * The reference must stay valid until dz_trace returns. The forefronts of dz_scan cannot be passed to dz_extend.
  *
  * NOTE: DZ_N_AS_UNMATCHING_BASE is not recommended when dz_scan is used
  */
