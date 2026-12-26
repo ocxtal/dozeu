@@ -292,8 +292,8 @@ struct dz_mem_block_s {
 struct dz_stack_s {
     struct dz_mem_block_s *curr;
     uint8_t *top, *end;
-    uint64_t being_allocated;
-    uint64_t reservation_remaining;
+    size_t being_allocated;
+    size_t reservation_remaining;
     uint8_t *dz_flush_top;
 };
 
@@ -355,7 +355,7 @@ enum dz_alphabet {
 
 #else /* DZ_PROTEIN */
 #define dz_pair_score(_self, _q, _r, _i) ( \
-    (int8_t)((_q)->arr[(_r) * (_q)->blen * L + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) \
+    (int8_t)((_q)->arr[L * (_r) * (_q)->blen + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) \
 )
 
 #define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->q[(_i) - 1] & 0x1f) == (uint32_t)(_r) )
@@ -555,7 +555,7 @@ void dz_mem_stream_reserve(
  * Get the amount of stream reservation remaining.
  */
 static __dz_force_inline
-uint64_t dz_mem_stream_remaining(
+size_t dz_mem_stream_remaining(
     struct dz_mem_s *mem)
 {
     return mem->stack.reservation_remaining;
@@ -574,7 +574,7 @@ void *dz_mem_stream_alloc_begin(
     dz_assert(mem->stack.being_allocated == 0);
     dz_assert(mem->stack.reservation_remaining >= size);
     void *ptr = (void *)mem->stack.top;
-    debug("Begin allocating %zu bytes (%p) from %" PRIu64 " in reservation",
+    debug("Begin allocating %zu bytes (%p) from %zu in reservation",
         size, ptr, mem->stack.reservation_remaining);
     /* Reserve this area above the stack */
     mem->stack.being_allocated = size;
@@ -686,7 +686,7 @@ void *dz_mem_stream_right_alloc(
 #define _init_cap(_adj, _rch, _forefronts, _n_forefronts) ({ \
     /* push forefront pointers */ \
     struct dz_forefront_s const **dst = (struct dz_forefront_s const **)dz_mem_stream_right_alloc( \
-        dz_mem(self), (int64_t)(_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i)); \
+        dz_mem(self), (_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i)); \
     struct dz_forefront_s const **src = (struct dz_forefront_s const **)(_forefronts); \
     for(size_t i = 0; i < (_n_forefronts); i++) { dst[i] = src[i]; } \
     /* push head-cap info */ \
@@ -745,7 +745,7 @@ void *dz_mem_stream_right_alloc(
     _init_cap(0, _rch, &bcap, 1); \
     struct dz_swgv_s *ccp = _begin_slice((_w).r.spos, (_w).r.epos); \
     __m128i const adjv = _mm_set1_epi16(_adj); \
-    for(uint64_t p = (_w).r.spos; p < (_w).r.epos; p++) { \
+    for(size_t p = (_w).r.spos; p < (_w).r.epos; p++) { \
         __m128i const e = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].e), adjv); \
         __m128i const f = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].f), adjv); \
         __m128i const s = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].s), adjv); \
@@ -923,7 +923,7 @@ void *dz_mem_stream_right_alloc(
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
     uint32_t rch = _rt[-_rrem] & 0x1f; \
-    int8_t const *parr = (int8_t const *)&(_query)->arr[rch * (_query)->blen * L];
+    int8_t const *parr = (int8_t const *)&(_query)->arr[L * rch * (_query)->blen];
 #endif
 
 #define _calc_score_profile(_i) ({ \
@@ -966,7 +966,7 @@ void *dz_mem_stream_right_alloc(
     __m128i maxv = minv; \
     /* next offset == current max thus X-drop threshold is always -xt */ \
     __m128i const xtv = _mm_set1_epi16(dz_add_ofs(w.inc - xt)); \
-    uint64_t first_drop = w.r.epos;
+    size_t first_drop = w.r.epos;
 
 #define _load_tmax(_t)              ;
 #define _store_tmax(_p, _t)         ;
@@ -1013,7 +1013,7 @@ void *dz_mem_stream_right_alloc(
 
 #define _merge_tmax(_dp, _ff, _tdp, _adjv) { \
     __m128i t = _mm_setzero_si128(); \
-    for(uint64_t p = (_ff)->r.spos; (_ff)->r.spos < (_ff)->r.epos && p < w.r.epos; p++) { \
+    for(size_t p = (_ff)->r.spos; (_ff)->r.spos < (_ff)->r.epos && p < w.r.epos; p++) { \
         t = p < (_ff)->r.epos \
             ? _mm_subs_epu16(_mm_load_si128(&(_tdp)[p].t), (_adjv)) \
             : _mm_shuffle_epi8(t, fbcv); \
@@ -1024,7 +1024,7 @@ void *dz_mem_stream_right_alloc(
 #define _column_max() ({ \
     /* dz_scan takes the max for each node, which may be less than t */ \
     if(dz_unlikely(w.inc < dz_rm_ofs(_mm_extract_epi16(tmaxv, 0)))) { \
-        for(uint64_t p = w.r.spos; p < w.r.epos; p++) { maxv = _mm_max_epu16(maxv, _mm_load_si128(&cdp[p].s)); } \
+        for(size_t p = w.r.spos; p < w.r.epos; p++) { maxv = _mm_max_epu16(maxv, _mm_load_si128(&cdp[p].s)); } \
     } \
     _hmax_vector(maxv); \
 })
@@ -1081,7 +1081,7 @@ void *dz_mem_stream_right_alloc(
         _mm_set1_epi16(query->qlen % L + 1), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7) \
     ); \
     __m128i mv = minv; \
-    for(uint64_t p = w.r.spos; p < w.r.epos; p++) { \
+    for(size_t p = w.r.spos; p < w.r.epos; p++) { \
         __m128i const s = _mm_load_si128(&cdp[p].s); \
         mv = _mm_max_epu16(mv, p == query->blen - 1 ? _mm_and_si128(s, tailv) : s); \
     } \
@@ -1175,8 +1175,8 @@ struct dz_s *_dz(init_intl)(
     _mm_store_si128((__m128i *)&self->matrix[16], _mm_setzero_si128());
 
     /* transpose */
-    for(uint64_t i = 0; i < DZ_MAT_SIZE; i++) {
-        for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
+    for(size_t i = 0; i < DZ_MAT_SIZE; i++) {
+        for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
             self->protein_matrix[j * DZ_MAT_SIZE + i] = score_matrix[i * DZ_MAT_SIZE + j] + DZ_SCORE_OFS;
         }
     }
@@ -1189,7 +1189,7 @@ struct dz_s *_dz(init_intl)(
 #ifdef DZ_QUAL_ADJ
     /* load the quality adjusted matrices immediately after the dz_s */
     __m128i *qual_adj_mats = (__m128i *)(self + 1);
-    for(uint64_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
+    for(size_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
         __m128i const qmat = _mm_loadu_si128(((__m128i const *)qual_adj_score_matrix) + i);
         _mm_store_si128(qual_adj_mats + (i * 2), _mm_add_epi8(qmat, ofs));
         _mm_store_si128(qual_adj_mats + (i * 2 + 1), ofs);
@@ -1271,7 +1271,7 @@ struct dz_alignment_init_s dz_align_init(
     dz_assert(
         dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= DZ_XT_MAX
     );
-    int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
+    uint16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
 
 #if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
     int32_t const gi = self->giv[0], ge = self->gev[0];
@@ -1621,7 +1621,7 @@ struct dz_query_s *dz_pack_query_forward(
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_query_s *q = _init_query();
 
-    for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
+    for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
         size_t const clen = dz_roundup(qlen + 1, L);
         int8_t *a = (int8_t *)&q->arr[j * clen];
         a[0] = DZ_SCORE_OFS;        /* row 0; zero score, used by dz_scan */
@@ -1660,7 +1660,7 @@ struct dz_query_s *dz_pack_query_reverse(
     static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
         15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
     };
-    for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
+    for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
         size_t const clen = dz_roundup(qlen + 1, L);
         int8_t *a = (int8_t *)&q->arr[j * clen];
         a[0] = DZ_SCORE_OFS;        /* row 0; zero score, used by dz_scan */
@@ -1708,7 +1708,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     struct dz_query_s const *query,
     struct dz_forefront_s const **forefronts, size_t n_forefronts,
     char const *ref, int32_t rlen, uint32_t rid, uint16_t xt,
-    uint16_t init_s)
+    int16_t init_s)
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     dz_assert(xt <= DZ_XT_MAX);
@@ -1774,7 +1774,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
         w.r.epos = dz_min2(w.r.epos, query->blen);
         debug("start extension [%u, %u), inc(%d), max(%d), stack(%p, %p), rlen(%d)",
             w.r.spos, w.r.epos, w.inc, w.max,
-            dz_mem(self)->stack.top, dz_mem(self)->stack.end, (int32_t)rlen);
+            dz_mem(self)->stack.top, dz_mem(self)->stack.end, rlen);
         if(init_s != 0) {
             for(size_t i = 0; i < n_forefronts; i++) {
                 adj[i] = w.max - (forefronts[i]->max - forefronts[i]->inc);     /* base = max - inc */
@@ -1783,7 +1783,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
         }
 
         struct dz_swgv_s *cdp = _begin_column_head(w.r.spos, w.r.epos, w.max, forefronts, n_forefronts);
-        for(uint64_t p = w.r.spos; p < w.r.epos; p++) {
+        for(size_t p = w.r.spos; p < w.r.epos; p++) {
             __m128i const e = _mm_set1_epi16(dz_add_ofs(INT16_MIN)), f = e, s = e;
             _store_vector(&cdp[p]);
             _store_tmax(&cdp[p], tminv);
@@ -1794,7 +1794,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
             struct dz_swgv_s const *tdp = dz_cswgv(forefronts[i]) - forefronts[i]->r.epos;
             __m128i const adjv = _mm_set1_epi16(init_s == 0 ? 0 : adj[i]);
             /* the forefront may extend past the query end (e.g. the root), where the merged column is clipped */
-            for(uint64_t p = forefronts[i]->r.spos; p < dz_min2(forefronts[i]->r.epos, w.r.epos); p++) {
+            for(size_t p = forefronts[i]->r.spos; p < dz_min2(forefronts[i]->r.epos, w.r.epos); p++) {
                 __m128i e = _mm_subs_epu16(_mm_load_si128(&tdp[p].e), adjv);
                 __m128i f = _mm_subs_epu16(_mm_load_si128(&tdp[p].f), adjv);
                 __m128i s = _mm_subs_epu16(_mm_load_si128(&tdp[p].s), adjv);
@@ -1814,7 +1814,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     uint8_t const *rt = (uint8_t const *)&ref[rrem - (rlen < 0)];
 
     /* the extension below the band decreases by gev per row until it falls below max - xt */
-    uint64_t const max_ext = 1 + ((uint64_t)xt + DZ_SCORE_OFS) / (L * self->gev[0]);
+    size_t const max_ext = 1 + (xt + DZ_SCORE_OFS) / (L * self->gev[0]);
     int32_t const rebase_max = DZ_CELL_REBASE_MAX - (int32_t)(L * self->gev[0]);    /* gevr is added to the cells */
     while(rrem != 0 && w.r.spos < w.r.epos) {
         _init_rch(query, rt, rrem);
@@ -1827,7 +1827,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
         __m128i f = minv, ps = w.r.spos == 0 ? _mm_set1_epi16(dz_add_ofs(init_s)) : minv, pf = minv;
         _init_xdrop();
         __m128i const ofs = _mm_set1_epi16(DZ_SCORE_OFS);
-        for(uint64_t p = w.r.spos; p < w.r.epos; p++) {
+        for(size_t p = w.r.spos; p < w.r.epos; p++) {
             _load_vector(&pdp[p]);
             _load_tmax(_mm_load_si128(&pdp[p].t));
             _update_vector(p);
@@ -1845,7 +1845,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
             _load_tmax(tmaxv);
             __m128i e = minv, s = minv;
             _update_vector(w.r.epos);
-            uint64_t const ext_end = dz_min2(query->blen, w.r.epos + max_ext);     /* within the reservation */
+            size_t const ext_end = dz_min2(query->blen, w.r.epos + max_ext);     /* within the reservation */
             do {
                 if(_is_dropped()) { break; }
                 _store_vector(&cdp[w.r.epos]);
@@ -1927,7 +1927,7 @@ uint64_t dz_calc_max_qpos(
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_cap_s const *pcap = forefront->mcap;
     __m128i const maxv = _mm_set1_epi16(dz_add_ofs(forefront->inc));
-    for(uint64_t p = pcap->r.spos; p < pcap->r.epos; p++) {
+    for(size_t p = pcap->r.spos; p < pcap->r.epos; p++) {
         __m128i const s = _mm_load_si128(&(dz_cswgv(pcap) - pcap->r.epos)[p].s); print_vector(s);
         uint64_t eq = _mm_movemask_epi8(_mm_cmpeq_epi16(s, maxv));
         if(eq != 0) {
@@ -2036,7 +2036,7 @@ struct dz_alignment_s *_dz(trace)(
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     if(forefront == NULL || forefront->mcap == NULL) { return(NULL); }
     uint64_t idx = dz_calc_max_qpos(forefront);
-    uint64_t ref_length = 0, query_length = idx;
+    uint32_t ref_length = 0, query_length = idx;
 
     /* allocate aln object */
     size_t aln_size = (
@@ -2125,7 +2125,7 @@ _trace_head:;
 
     /* finish offsets */
     span[0].offset = 0;
-    for(size_t i = 1; i < (size_t)aln->span_length; i++) {
+    for(size_t i = 1; i < span_length; i++) {
         span[i].offset = path_length - span[i].offset;
     }
     span[span_length].offset = path_length;
