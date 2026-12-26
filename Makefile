@@ -1,6 +1,6 @@
 CC = gcc
 OFLAGS = -O3
-CFLAGS = $(OFLAGS) -std=c99 -Wall -Wno-unused-variable -Wno-unused-function -march=native -g
+CFLAGS = $(OFLAGS) -std=c99 -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wno-type-limits -Wno-unused-variable -Wno-unused-function -march=native -g
 CPPFLAGS = -I.
 BUILD = build
 

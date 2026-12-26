@@ -33,7 +33,7 @@ int main(void)
 	/* init score matrix and memory arena */
 	int8_t const GI = 5, GE = 1;				/* match, mismatch, gap open, and gap extend; g(k) = GI + k + GE for k-length gap */
 	int8_t const xdrop_threshold = 70, full_length_bonus = 10;
-	int8_t max_gap_length = (xdrop_threshold - GI) / GE;
+	uint32_t max_gap_length = (xdrop_threshold - GI) / GE;
 	int8_t const raw_score_matrix[24 * 24] = {
 	/*        BLOSUM62 obtained from https://www.ncbi.nlm.nih.gov/Class/FieldGuide/BLOSUM62.txt                   */
 	/*                                                     ref-side                                               */
