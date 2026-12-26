@@ -1990,7 +1990,7 @@ uint64_t dz_calc_max_pos(
     size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
     debug("merging vector, %s(%u), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
     for(size_t i = 0; i < n_forefronts; i++) { \
-        struct dz_forefront_s const *ff = forefront_arr[-((int64_t)n_forefronts) + i]; \
+        struct dz_forefront_s const *ff = forefront_arr[(int64_t)i - (int64_t)n_forefronts]; \
         pcap = dz_ccap(ff); \
         debug("i(%zu), %s(%u, %u), max(%d), inc(%d), [%u, %u)", \
             i, #_l, prev_score, (uint32_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), \
