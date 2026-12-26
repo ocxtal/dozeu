@@ -1082,7 +1082,7 @@ void *dz_mem_stream_right_alloc(
 
 #define _column_max_in_query() ({ \
     __m128i const tailv = _mm_cmpgt_epi16( \
-        _mm_set1_epi16(query->qlen % L + 1), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7) \
+        _mm_set1_epi16((int16_t)(query->qlen % L + 1)), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7) \
     ); \
     __m128i mv = minv; \
     for(size_t p = w.r.spos; p < w.r.epos; p++) { \
@@ -1310,7 +1310,7 @@ struct dz_alignment_init_s dz_align_init(
     if(root_len > 1) {
         struct dz_swgv_s *bp = &dp[(root_len - 1) / L];
         __m128i const bm = _mm_cmpeq_epi16(
-            _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7), _mm_set1_epi16((root_len - 1) % L)
+            _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7), _mm_set1_epi16((int16_t)((root_len - 1) % L))
         );
         __m128i const bs = _mm_load_si128(&bp->s);
         __m128i const be = _mm_subs_epu16(bs, _mm_load_si128((__m128i const *)self->div));
@@ -1474,6 +1474,7 @@ void _dz(flush)(
         .arr_end = (uint32_t)(_pack_size), \
         .q = query, \
         .qlen = (uint32_t)qlen, \
+        ._pad = { 0 }, \
         .bonus = { 0 } \
     }; \
     _set_bonus(_q); \
@@ -1595,8 +1596,10 @@ struct dz_query_s *_dz(pack_query_reverse)(
         sizeof(struct dz_query_s) + DZ_MAT_SIZE * dz_roundup(qlen + 1, L) + sizeof(__m128i)); \
     *_q = (struct dz_query_s){ \
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
+        .arr_end = 0, \
         .q = query, \
         .qlen = (uint32_t)qlen, \
+        ._pad = { 0 }, \
         .bonus = { 0 } \
     }; \
     _set_bonus(_q); \
@@ -2095,7 +2098,7 @@ struct dz_alignment_s *_dz(trace)(
         }
         /* dz_scan alignment starting at the top cell of this column; this column is not a part of the alignment */
         if(idx == 0) { ref_length--; span = span_head; goto _trace_head; }
-        dz_assert(!"traceback lost the path");
+        dz_assert(0 && "traceback lost the path");
         abort();        /* never loop here even if dz_assert is disabled */
     }
 _trace_tail:;
