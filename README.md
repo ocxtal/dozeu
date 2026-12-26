@@ -70,6 +70,7 @@ dz_destroy(dz);
 ```
 
 * The caller visits the nodes of the target graph in topological order and chooses the forefront to trace from.
+* Forefronts terminated by the X-drop (`dz_is_terminated`) cannot be passed to `dz_extend` or `dz_scan`.
 * `dz_trace` returns NULL if there is no positive-scoring path. Functions that return a pointer also return NULL on invalid input.
 * `dz_align_init` takes the longest gap to allow. The X-drop threshold `xt` is `gap_open + gap_extend * max_gap_len`.
 * The input arrays must stay valid until `dz_trace` returns.
