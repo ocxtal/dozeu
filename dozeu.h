@@ -1758,7 +1758,6 @@ struct dz_forefront_s const *_dz(extend_intl)(
     w.rlen = rlen;
     w.rid = rid;
     w.query = query;
-    uint32_t adj[n_forefronts];
     _init_xdrop_consts();
 
     /* merge the incoming vectors */
@@ -1778,12 +1777,6 @@ struct dz_forefront_s const *_dz(extend_intl)(
         debug("start extension [%u, %u), inc(%d), max(%d), stack(%p, %p), rlen(%d)",
             w.r.spos, w.r.epos, w.inc, w.max,
             dz_mem(self)->stack.top, dz_mem(self)->stack.end, rlen);
-        if(init_s != 0) {
-            for(size_t i = 0; i < n_forefronts; i++) {
-                adj[i] = (uint32_t)(w.max - (forefronts[i]->max - forefronts[i]->inc));     /* base = max - inc */
-                debug("i(%zu), adj(%u)", i, adj[i]);
-            }
-        }
 
         struct dz_swgv_s *cdp = _begin_column_head(w.r.spos, w.r.epos, w.max, forefronts, n_forefronts);
         for(size_t p = w.r.spos; p < w.r.epos; p++) {
@@ -1792,10 +1785,12 @@ struct dz_forefront_s const *_dz(extend_intl)(
             _store_tmax(&cdp[p], tminv);
         }
         for(size_t i = 0; i < n_forefronts; i++) {
-            debug("Add column %zu", i);
-            if(init_s != 0 && adj[i] > UINT16_MAX) { continue; }    /* all the cells are dropped */
+            /* base = max - inc */
+            uint32_t const adj = init_s == 0 ? 0 : (uint32_t)(w.max - (forefronts[i]->max - forefronts[i]->inc));
+            debug("Add column %zu, adj(%u)", i, adj);
+            if(adj > UINT16_MAX) { continue; }    /* all the cells are dropped */
             struct dz_swgv_s const *tdp = dz_cswgv(forefronts[i]) - forefronts[i]->r.epos;
-            __m128i const adjv = _mm_set1_epi16((int16_t)(init_s == 0 ? 0 : adj[i]));
+            __m128i const adjv = _mm_set1_epi16((int16_t)adj);
             /* the forefront may extend past the query end (e.g. the root), where the merged column is clipped */
             for(size_t p = forefronts[i]->r.spos; p < dz_min2(forefronts[i]->r.epos, w.r.epos); p++) {
                 __m128i e = _mm_subs_epu16(_mm_load_si128(&tdp[p].e), adjv);
