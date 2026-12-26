@@ -7,13 +7,28 @@ on:
 
 jobs:
   test:
+    name: ${{ matrix.cc }} (${{ matrix.os }})
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        include:
+          # x86_64
+          - { os: ubuntu-22.04, cc: gcc-10 }
+          - { os: ubuntu-22.04, cc: clang-13 }
+          - { os: ubuntu-24.04, cc: gcc-12 }
+          - { os: ubuntu-24.04, cc: clang-16 }
+          - { os: ubuntu-26.04, cc: gcc-15 }
+          - { os: ubuntu-26.04, cc: clang-22 }
+          # aarch64
+          - { os: ubuntu-24.04-arm, cc: gcc-12 }
+          - { os: ubuntu-24.04-arm, cc: gcc-14 }
+          - { os: ubuntu-24.04-arm, cc: clang-16 }
+          - { os: ubuntu-24.04-arm, cc: clang-18 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
-      - run: make test
-      - run: make clean && make test OFLAGS='-O1 -fsanitize=address,undefined -fno-sanitize-recover=all'
+      - run: ${{ matrix.cc }} --version
+      - run: make test CC=${{ matrix.cc }}
+      - run: make clean && make test CC=${{ matrix.cc }} OFLAGS='-O1 -fsanitize=address,undefined -fno-sanitize-recover=all'
