@@ -1462,8 +1462,7 @@ void _dz(flush)(
         .arr_end = (uint32_t)(_pack_size), \
         .q = query, \
         .qlen = (uint32_t)qlen, \
-        .bonus = 0, \
-        ._pad = { 0 } \
+        .bonus = 0 \
     }; \
     _set_bonus(_q); \
     _q; \
@@ -1587,8 +1586,7 @@ struct dz_query_s *_dz(pack_query_reverse)(
         .arr_end = 0, \
         .q = query, \
         .qlen = (uint32_t)qlen, \
-        .bonus = 0, \
-        ._pad = { 0 } \
+        .bonus = 0 \
     }; \
     _set_bonus(_q); \
     _q; \
