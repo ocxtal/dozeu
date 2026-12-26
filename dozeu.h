@@ -238,8 +238,9 @@ struct dz_forefront_s {
     uint32_t rid;
     int32_t rlen;
     uint32_t rsum, rcnt;
-    int32_t max, inc;
-    int32_t xinc;               /* inc without the bonus; the X-drop is measured from this */
+    int32_t max;
+    uint16_t inc;               /* max - base of the cells; may exceed INT16_MAX with the bonus */
+    int16_t xinc;               /* inc without the bonus; the X-drop is measured from this */
     struct dz_query_s const *query;
     struct dz_cap_s const *mcap;
 } __attribute__(( aligned(16) ));
@@ -774,7 +775,7 @@ void *dz_mem_stream_right_alloc(
         _init_bridge(_w, _pdp, cap, _rch, _rlen, _adj, next_req_here); \
     } \
     debug("create column(%p), [%u, %u), span(%u), rrem(%" PRId64 "), max(%d), inc(%d)", \
-        cap, (_w).r.spos, (_w).r.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, (_w).inc); \
+        cap, (_w).r.spos, (_w).r.epos, (_w).r.epos - (_w).r.spos, (_rlen), (_w).max, max_inc); \
     _begin_slice((_w).r.spos, (_w).r.epos + (_ext)); \
 })
 
@@ -807,7 +808,7 @@ void *dz_mem_stream_right_alloc(
  * After calling this, no allocation will be active and no memory adjacency
  * relationships will need to be maintained.
  */
-#define _end_matrix(_wp, _rrem) ({ \
+#define _end_matrix(_wp, _inc, _inc_wo_bonus, _rrem) ({ \
     debug("Ending matrix"); \
     struct dz_forefront_s *forefront = dz_forefront(dz_mem_stream_alloc_current(dz_mem(self))); \
     dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_forefront_s)); \
@@ -815,14 +816,14 @@ void *dz_mem_stream_right_alloc(
     forefront->rlen = (_wp)->rlen; \
     forefront->rsum = (_wp)->rsum + (uint32_t)(((_wp)->rlen < 0 ? -1 : 1) * ((_wp)->rlen - (_rrem))); \
     forefront->rcnt = (_wp)->rcnt + 1; \
-    forefront->max = (_wp)->max + (_wp)->inc; \
-    forefront->inc = (_wp)->inc; \
-    forefront->xinc = _xinc; \
+    forefront->max = (_wp)->max + (_inc); \
+    forefront->inc = (uint16_t)(_inc); \
+    forefront->xinc = (int16_t)(_inc_wo_bonus); \
     forefront->query = (_wp)->query; \
     forefront->mcap = (_wp)->mcap; \
     debug("create forefront(%p), [%u, %u), max(%d), inc(%d), rlen(%d), query(%p), rrem(%d)", \
         forefront, (_wp)->r.spos, (_wp)->r.epos, \
-        (_wp)->max, (_wp)->inc, (_wp)->rlen, (_wp)->query, (int32_t)(_rrem)); \
+        (_wp)->max, (_inc), (_wp)->rlen, (_wp)->query, (int32_t)(_rrem)); \
     (struct dz_forefront_s const *)forefront; \
 })
 
@@ -935,9 +936,9 @@ void *dz_mem_stream_right_alloc(
  * and against t with DZ_SYMMETRIC_XDROP
  */
 #ifdef DZ_FULL_LENGTH_BONUS
-#define _xinc                       ( w.xinc )
+#define _xinc                       ( max_xinc )
 #else
-#define _xinc                       ( w.inc )
+#define _xinc                       ( max_inc )
 #endif
 
 #if !defined(DZ_EXACT_BLAST) && !defined(DZ_SYMMETRIC_XDROP)
@@ -1309,7 +1310,7 @@ struct dz_alignment_init_s dz_align_init(
     _end_column(w.r.spos, w.r.epos);
 
     struct dz_alignment_init_s aln_init;
-    aln_init.root = _end_matrix(&w, 0);
+    aln_init.root = _end_matrix(&w, 0, 0, 0);
     aln_init.xt = xt;
     return(aln_init);
 }
@@ -1743,6 +1744,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     w.rlen = rlen;
     w.rid = rid;
     w.query = query;
+    int32_t max_inc = 0, max_xinc = 0;      /* not in w; the absolute score in the merge does not fit in w.xinc */
     _init_xdrop_consts();
 
     /* merge the incoming vectors */
@@ -1755,16 +1757,16 @@ struct dz_forefront_s const *_dz(extend_intl)(
             w.rcnt = dz_max2(w.rcnt, forefronts[i]->rcnt);
             if(init_s != 0) {
                 w.max = dz_max2(w.max, forefronts[i]->max);
-                w.xinc = dz_max2(w.xinc, forefronts[i]->max - forefronts[i]->inc + forefronts[i]->xinc);
+                max_xinc = dz_max2(max_xinc, forefronts[i]->max - forefronts[i]->inc + forefronts[i]->xinc);
             }
             debug("i(%zu, %p), [%u, %u), inc(%d), max(%d)", i, forefronts[i],
                 forefronts[i]->r.spos, forefronts[i]->r.epos,
                 forefronts[i]->inc, forefronts[i]->max);
         }
-        w.xinc -= w.max;
+        max_xinc -= w.max;
         w.r.epos = dz_min2(w.r.epos, query->blen);
         debug("start extension [%u, %u), inc(%d), max(%d), stack(%p, %p), rlen(%d)",
-            w.r.spos, w.r.epos, w.inc, w.max,
+            w.r.spos, w.r.epos, max_inc, w.max,
             dz_mem(self)->stack.top, dz_mem(self)->stack.end, rlen);
 
         struct dz_swgv_s *cdp = _begin_column_head(w.r.spos, w.r.epos, w.max, forefronts, n_forefronts);
@@ -1809,7 +1811,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
         int32_t const rebase = (init_s != 0 && _xinc > rebase_max) ? _xinc - 1 : 0;     /* dz_gt needs a positive inc */
         struct dz_swgv_s *cdp = _begin_column(
             w, pdp, rch, rrem, rebase, dz_min2(max_ext, query->blen - w.r.epos));
-        w.max += rebase; w.inc -= rebase; w.xinc -= rebase;
+        w.max += rebase; max_inc -= rebase; max_xinc -= rebase;
 
         __m128i f = minv, ps = w.r.spos == 0 ? _mm_set1_epi16((int16_t)dz_add_ofs(init_s)) : minv, pf = minv;
         _init_xdrop();
@@ -1848,16 +1850,16 @@ struct dz_forefront_s const *_dz(extend_intl)(
         /* in dz_scan, the cells past the query end may exceed the max of the node */
         if(init_s == 0 && w.r.epos == query->blen && dz_cmp_max(inc, _xinc)) { inc = _column_max_in_query(cap, query); }
 #ifdef DZ_FULL_LENGTH_BONUS
-        w.xinc = dz_max2(w.xinc, inc);
+        max_xinc = dz_max2(max_xinc, inc);
         inc = _max_with_bonus(inc, cap, query);
 #endif
         /* the actual score (absolute score accumulated from the origin) is expressed as max + inc */
-        if(dz_cmp_max(inc, w.inc)) { w.inc = inc; w.mcap = cap; }
+        if(dz_cmp_max(inc, max_inc)) { max_inc = inc; w.mcap = cap; }
         pdp = cdp;
         rrem += dir;
         debug("rrem(%" PRId64 "), [%u, %u)", rrem, w.r.spos, w.r.epos);
     }
-    return(_end_matrix(&w, rrem));
+    return(_end_matrix(&w, max_inc, _xinc, rrem));
 }
 
 /*
