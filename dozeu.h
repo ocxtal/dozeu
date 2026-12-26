@@ -2015,12 +2015,14 @@ uint64_t dz_calc_max_pos(
 })
 
 #define _debug_trace(_label) { \
-    debug("test %s, idx(%zu), rbase(%d, %c), qbase(%c), c(%d), e(%d), f(%d), s(%d), " \
-        "score(%d, %" PRIu64 "), diag(%d)", \
-        #_label, idx, rch, '-', '-', dz_rm_ofs(score), \
-        dz_rm_ofs(_s(e, cap, idx)), dz_rm_ofs(_s(f, cap, idx)), dz_rm_ofs(_s(s, pcap, idx - 1)), \
-        _dz(pair_score)(self, query, rch, idx), (uint64_t)dz_pair_eq(self, query, rch, idx), \
-        (score == (_s(s, pcap, idx - 1) + _dz(pair_score)(self, query, rch, idx)))); \
+    debug("test %s, idx(%zu), rbase(%d), c(%d), e(%d), f(%d)", \
+        #_label, idx, rch, dz_rm_ofs(score), dz_rm_ofs(_s(e, cap, idx)), dz_rm_ofs(_s(f, cap, idx))); \
+    if(_in_band(pcap, idx - 1)) { \
+        debug("s(%d), score(%d, %" PRIu64 "), diag(%d)", \
+            dz_rm_ofs(_s(s, pcap, idx - 1)), \
+            _dz(pair_score)(self, query, rch, idx), (uint64_t)dz_pair_eq(self, query, rch, idx), \
+            (score == (_s(s, pcap, idx - 1) + _dz(pair_score)(self, query, rch, idx)))); \
+    } \
 }
 
 /*
