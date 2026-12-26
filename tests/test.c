@@ -965,24 +965,43 @@ static void test_extend_bonus(void) {
 		dz_ut_sel("ACGTACGT", "\x0\x1\x2\x3\x0\x1\x2\x3", "MATLVQTG"), 8, 2, aln_init.xt);
 	assert(forefront != NULL && forefront->max == dz_ut_sel(26, 26, 48));
 
+	/* the query end reached by an insertion */
+	q = dz_pack_query(dz, dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", "MATLVQTGKA"), 10, 10);
+	forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTACGT", "\x0\x1\x2\x3\x0\x1\x2\x3", "MATLVQTG"), 8, 3, aln_init.xt);
+	assert(forefront != NULL && forefront->max == dz_ut_sel(19, 19, 41));
+
+	aln = dz_trace(dz, forefront);
+	assert(aln != NULL && strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x02\x02\x02\x03\x03") == 0);
+
+	/* the X-drop does not count the bonus */
+	q = dz_pack_query(dz, dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", "MATLVQTGKA"), 100, 10);
+	forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", "MATLVQTGKA"), 10, 4, aln_init.xt);
+	assert(forefront != NULL && forefront->max == dz_ut_sel(120, 120, 147));
+
 	dz_destroy(dz);
 }
 
-#if !defined(DZ_PROTEIN) && !defined(DZ_EXACT_BLAST) && !defined(DZ_SYMMETRIC_XDROP)
+#ifndef DZ_PROTEIN
+/* the head gap of the query is penalized even after the head is X-dropped */
 static void test_scan_leading_drop(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	assert(dz != NULL);
 
 	struct dz_query_s const *q = dz_pack_query(dz,
-		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", ""), 40, 10);
+		dz_ut_sel("GAGACCCCAAGGTTACGGCCATA", "\x2\x0\x2\x0\x1\x1\x1\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2\x2\x1\x1\x0\x3\x0", ""), 0, 23);
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
 	struct dz_forefront_s const *forefront = dz_scan(dz, q, &aln_init.root, 1,
-		dz_ut_sel("TTTTTACGTACGTAG", "\x3\x3\x3\x3\x3\x0\x1\x2\x3\x0\x1\x2\x3\x0\x2", ""), 15, 1, aln_init.xt);
-	assert(forefront != NULL && forefront->max == 34);
+		dz_ut_sel("GAGACCCCAAGGTTACG", "\x2\x0\x2\x0\x1\x1\x1\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2", ""), 17, 1, aln_init.xt);
+	forefront = dz_scan(dz, q, &forefront, 1,
+		dz_ut_sel("CAAGGTTACGGCCATA", "\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2\x2\x1\x1\x0\x3\x0", ""), 16, 2, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 31);
 
 	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
-	assert(aln != NULL && aln->score == 34);
-	assert(strcmp((char const *)aln->path, "\x03\x03\x03\x03\x03\x03\x03\x02\x02\x02") == 0);
+	assert(aln != NULL && aln->score == 31);
+	assert(aln->ref_length == 18 && aln->query_length == 18);
+	assert(aln->match_count == 17 && aln->mismatch_count == 1);
 
 	dz_destroy(dz);
 }
@@ -1213,7 +1232,7 @@ int main(void)
 	test_scan_query_end();
 #endif
 	test_extend_bonus();
-#if !defined(DZ_PROTEIN) && !defined(DZ_EXACT_BLAST) && !defined(DZ_SYMMETRIC_XDROP)
+#ifndef DZ_PROTEIN
 	test_scan_leading_drop();
 #endif
 #ifdef DZ_QUAL_ADJ
