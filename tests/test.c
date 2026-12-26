@@ -468,6 +468,21 @@ static void test_calc_max_pos(void) {
 	dz_destroy(dz);
 }
 
+static void test_is_terminated(void) {
+	char query[40], ref[40];
+	memset(query, dz_ut_sel('A', 0, 'A'), sizeof(query));
+	memset(ref, dz_ut_sel('C', 1, 'W'), sizeof(ref));
+
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_query_s const *q = dz_pack_query(dz, query, 0, sizeof(query));
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	assert(!dz_is_terminated(aln_init.root));
+	assert(!dz_is_terminated(dz_extend(dz, q, &aln_init.root, 1, query, sizeof(query), 1, aln_init.xt)));
+	assert(dz_is_terminated(dz_extend(dz, q, &aln_init.root, 1, ref, sizeof(ref), 2, aln_init.xt)));
+
+	dz_destroy(dz);
+}
+
 static void test_null_input(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, dz_unittest_query_length);
@@ -1168,6 +1183,7 @@ int main(void)
 	test_trace();
 	test_trace_no_path();
 	test_calc_max_pos();
+	test_is_terminated();
 	test_null_input();
 	test_trace_head_ins();
 	test_scan();
