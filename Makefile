@@ -1,7 +1,7 @@
 CC = gcc
 CXX = g++
 OFLAGS = -O3
-COMMON_FLAGS = $(OFLAGS) -Wall -Wno-unused-variable -Wno-unused-function -march=native -g
+COMMON_FLAGS = $(OFLAGS) -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wno-type-limits -Wno-unused-variable -Wno-unused-function -march=native -g
 CFLAGS = -std=c99 $(COMMON_FLAGS)
 CXXFLAGS = -std=c++11 $(COMMON_FLAGS)
 CPPFLAGS = -I.

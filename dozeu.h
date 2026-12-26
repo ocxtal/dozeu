@@ -43,7 +43,11 @@
 #endif
 
 #define SIMDE_ENABLE_NATIVE_ALIASES
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
 #include "simde/x86/sse4.1.h"
+#pragma GCC diagnostic pop
 
 /* Only turn on extern "C" after including code that can use C++ features. */
 #ifdef __cplusplus
@@ -91,9 +95,9 @@ extern "C" {
 #define DZ_NUM_QUAL_SCORES          ( 64 )
 #define DZ_QUAL_MATRIX_SIZE         ( 16 * DZ_NUM_QUAL_SCORES )
 
-#define DZ_MEM_MARGIN_SIZE          ( 256 )
-#define DZ_MEM_ALIGN_SIZE           ( 16 )
-#define DZ_MEM_INIT_SIZE            ( 16 * 1024 * 1024 )
+#define DZ_MEM_MARGIN_SIZE          ( (size_t)256 )
+#define DZ_MEM_ALIGN_SIZE           ( (size_t)16 )
+#define DZ_MEM_INIT_SIZE            ( (size_t)16 * 1024 * 1024 )
 
 #define DZ_CELL_MIN                 ( INT16_MIN )
 #define DZ_CELL_MAX                 ( INT16_MAX )
@@ -219,7 +223,8 @@ struct dz_range_s {
 };
 
 struct dz_head_s {
-    struct dz_range_s r;
+    int32_t max;                /* w.max at the merge */
+    uint32_t epos;              /* always zero, to distinguish from dz_cap_s */
     uint32_t rch, n_forefronts;
 };
 
@@ -292,8 +297,8 @@ struct dz_mem_block_s {
 struct dz_stack_s {
     struct dz_mem_block_s *curr;
     uint8_t *top, *end;
-    uint64_t being_allocated;
-    uint64_t reservation_remaining;
+    size_t being_allocated;
+    size_t reservation_remaining;
     uint8_t *dz_flush_top;
 };
 
@@ -355,7 +360,7 @@ enum dz_alphabet {
 
 #else /* DZ_PROTEIN */
 #define dz_pair_score(_self, _q, _r, _i) ( \
-    (int8_t)((_q)->arr[(_r) * (_q)->blen * L + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) \
+    (int8_t)((_q)->arr[(size_t)(_r) * (_q)->blen * L + (_i)]) - DZ_SCORE_OFS + dz_end_bonus(_self, _q, _i) \
 )
 
 #define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->q[(_i) - 1] & 0x1f) == (uint32_t)(_r) )
@@ -555,7 +560,7 @@ void dz_mem_stream_reserve(
  * Get the amount of stream reservation remaining.
  */
 static __dz_force_inline
-uint64_t dz_mem_stream_remaining(
+size_t dz_mem_stream_remaining(
     struct dz_mem_s *mem)
 {
     return mem->stack.reservation_remaining;
@@ -574,7 +579,7 @@ void *dz_mem_stream_alloc_begin(
     dz_assert(mem->stack.being_allocated == 0);
     dz_assert(mem->stack.reservation_remaining >= size);
     void *ptr = (void *)mem->stack.top;
-    debug("Begin allocating %zu bytes (%p) from %" PRIu64 " in reservation",
+    debug("Begin allocating %zu bytes (%p) from %zu in reservation",
         size, ptr, mem->stack.reservation_remaining);
     /* Reserve this area above the stack */
     mem->stack.being_allocated = size;
@@ -683,18 +688,18 @@ void *dz_mem_stream_right_alloc(
  *
  * Space must have been reserved in the arena.
  */
-#define _init_cap(_adj, _rch, _forefronts, _n_forefronts) ({ \
+#define _init_cap(_max, _rch, _forefronts, _n_forefronts) ({ \
     /* push forefront pointers */ \
     struct dz_forefront_s const **dst = (struct dz_forefront_s const **)dz_mem_stream_right_alloc( \
-        dz_mem(self), (int64_t)(_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i)); \
-    struct dz_forefront_s const **src = (struct dz_forefront_s const **)(_forefronts); \
+        dz_mem(self), (_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i)); \
+    struct dz_forefront_s const **src = (_forefronts); \
     for(size_t i = 0; i < (_n_forefronts); i++) { dst[i] = src[i]; } \
     /* push head-cap info */ \
     struct dz_head_s *_head = (struct dz_head_s *)dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s)); \
-    _head->r.spos = (_adj);                     /* save merging adjustment */ \
-    _head->r.epos = 0;                          /* head marked as zero */ \
+    _head->max = (_max); \
+    _head->epos = 0; \
     _head->rch = (_rch);                        /* rch for the first column */ \
-    _head->n_forefronts = (_n_forefronts); \
+    _head->n_forefronts = (uint32_t)(_n_forefronts); \
     debug("create head cap(%p), n_forefronts(%" PRIu64 ")", _head, (uint64_t)(_n_forefronts)); \
     dz_cap(_head); \
 })
@@ -703,7 +708,7 @@ void *dz_mem_stream_right_alloc(
     struct dz_cap_s *_cap = dz_cap(dz_mem_stream_alloc_current(dz_mem(self))); \
     dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_cap_s)); \
     _cap->rch = (_rch);                         /* record rch for the next column */ \
-    _cap->rrem = (_rlen);                       /* record rlen for use in traceback */ \
+    _cap->rrem = (int32_t)(_rlen);              /* record rlen for use in traceback */ \
     _cap; \
 })
 
@@ -724,11 +729,10 @@ void *dz_mem_stream_right_alloc(
  * can be called. _end_matrix() must be called before the arena can be used
  * again for something else.
  */
-#define _begin_column_head(_spos, _epos, _adj, _forefronts, _n_forefronts) ({ \
+#define _begin_column_head(_spos, _epos, _max, _forefronts, _n_forefronts) ({ \
     debug("Beginning column head"); \
-    size_t next_req = _calc_next_size(_spos, _epos, _n_forefronts); \
-    dz_mem_stream_reserve(dz_mem(self), next_req); \
-    _init_cap(_adj, 0xff, _forefronts, _n_forefronts); \
+    dz_mem_stream_reserve(dz_mem(self), _calc_next_size(_spos, _epos, _n_forefronts)); \
+    _init_cap(_max, 0xff, _forefronts, _n_forefronts); \
     _begin_slice(_spos, _epos); \
 })
 
@@ -741,11 +745,11 @@ void *dz_mem_stream_right_alloc(
     debug("create internal bridge, adj(%d)", (int)(_adj)); \
     size_t next_req_split = _calc_next_size((_w).r.spos, (_w).r.epos, 1) + (_next_req); \
     dz_mem_stream_reserve(dz_mem(self), next_req_split); \
-    struct dz_cap_s *bcap = (_cap); \
-    _init_cap(0, _rch, &bcap, 1); \
+    struct dz_forefront_s const *bff = dz_cff(_cap); \
+    _init_cap(0, _rch, &bff, 1); \
     struct dz_swgv_s *ccp = _begin_slice((_w).r.spos, (_w).r.epos); \
-    __m128i const adjv = _mm_set1_epi16(_adj); \
-    for(uint64_t p = (_w).r.spos; p < (_w).r.epos; p++) { \
+    __m128i const adjv = _mm_set1_epi16((int16_t)(_adj)); \
+    for(size_t p = (_w).r.spos; p < (_w).r.epos; p++) { \
         __m128i const e = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].e), adjv); \
         __m128i const f = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].f), adjv); \
         __m128i const s = _mm_subs_epu16(_mm_load_si128(&(_pdp)[p].s), adjv); \
@@ -754,7 +758,7 @@ void *dz_mem_stream_right_alloc(
     } \
     _end_column((_w).r.spos, (_w).r.epos); \
     (_cap) = _push_cap(_rch, _rlen); \
-    if((_w).mcap == bcap) { (_w).mcap = (_cap); }   /* the copy holds the max in the shifted base */ \
+    if((_w).mcap == dz_ccap(bff)) { (_w).mcap = (_cap); }   /* the copy holds the max in the shifted base */ \
     (_pdp) = ccp; \
 }
 
@@ -822,7 +826,7 @@ void *dz_mem_stream_right_alloc(
     dz_mem_stream_alloc_end(dz_mem(self), sizeof(struct dz_forefront_s)); \
     forefront->rid = (_wp)->rid; \
     forefront->rlen = (_wp)->rlen; \
-    forefront->rsum = (_wp)->rsum + ((_wp)->rlen < 0 ? -1 : 1) * ((_wp)->rlen - (_rrem)); \
+    forefront->rsum = (_wp)->rsum + (uint32_t)(((_wp)->rlen < 0 ? -1 : 1) * ((_wp)->rlen - (_rrem))); \
     forefront->rcnt = (_wp)->rcnt + 1; \
     forefront->max = (_wp)->max + (_wp)->inc; \
     forefront->inc = (_wp)->inc; \
@@ -830,7 +834,7 @@ void *dz_mem_stream_right_alloc(
     forefront->mcap = (_wp)->mcap; \
     debug("create forefront(%p), [%u, %u), max(%d), inc(%d), rlen(%d), query(%p), rrem(%d)", \
         forefront, (_wp)->r.spos, (_wp)->r.epos, \
-        (_wp)->max, (_wp)->inc, (int32_t)(_wp)->rlen, (_wp)->query, (int32_t)(_rrem)); \
+        (_wp)->max, (_wp)->inc, (_wp)->rlen, (_wp)->query, (int32_t)(_rrem)); \
     (struct dz_forefront_s const *)forefront; \
 })
 
@@ -875,7 +879,7 @@ void *dz_mem_stream_right_alloc(
     uint32_t rch = conv[_base_idx(_rt[-_rrem])]; \
     uint8_t const *parr = (_query)->arr; \
     uint8_t const *qarr = dz_quals(_query); \
-    __m128i const rv = _mm_set1_epi8(rch);
+    __m128i const rv = _mm_set1_epi8((int8_t)rch);
 
 #define _calc_score_profile(_i) ({ \
     /* load qual and query index values */ \
@@ -923,7 +927,7 @@ void *dz_mem_stream_right_alloc(
 #define _init_rch(_query, _rt, _rrem) \
     _init_bonus(_query); \
     uint32_t rch = _rt[-_rrem] & 0x1f; \
-    int8_t const *parr = (int8_t const *)&(_query)->arr[rch * (_query)->blen * L];
+    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)rch * (_query)->blen * L];
 #endif
 
 #define _calc_score_profile(_i) ({ \
@@ -965,8 +969,8 @@ void *dz_mem_stream_right_alloc(
 #define _init_xdrop() \
     __m128i maxv = minv; \
     /* next offset == current max thus X-drop threshold is always -xt */ \
-    __m128i const xtv = _mm_set1_epi16(dz_add_ofs(w.inc - xt)); \
-    uint64_t first_drop = w.r.epos;
+    __m128i const xtv = _mm_set1_epi16((int16_t)dz_add_ofs(w.inc - xt)); \
+    size_t first_drop = w.r.epos;
 
 #define _load_tmax(_t)              ;
 #define _store_tmax(_p, _t)         ;
@@ -994,14 +998,14 @@ void *dz_mem_stream_right_alloc(
 }
 
 /* we xdropped a contiguous block of vectors at the end of this column */
-#define _trim_band()                { w.r.epos = dz_min2(first_drop, w.r.epos); }
+#define _trim_band()                { w.r.epos = (uint32_t)dz_min2(first_drop, w.r.epos); }
 
 #else
 /* only s is masked; the gaps from a dropped cell are dropped anyway, as the threshold never decreases */
 #define _init_xdrop_consts() \
-    __m128i const xtv = _mm_set1_epi16(xt + 1);     /* +1 to always drop -inf */ \
+    __m128i const xtv = _mm_set1_epi16((int16_t)(xt + 1));     /* +1 to always drop -inf */ \
     /* t for unknown rows; enough to drop -inf + score */ \
-    __m128i const tminv = _mm_set1_epi16(dz_min2(xt + 1 + DZ_SCORE_OFS, dz_add_ofs(0)));
+    __m128i const tminv = _mm_set1_epi16((int16_t)dz_min2(xt + 1 + DZ_SCORE_OFS, dz_add_ofs(0)));
 
 #ifdef DZ_SYMMETRIC_XDROP
 #define _init_xdrop() \
@@ -1013,7 +1017,7 @@ void *dz_mem_stream_right_alloc(
 
 #define _merge_tmax(_dp, _ff, _tdp, _adjv) { \
     __m128i t = _mm_setzero_si128(); \
-    for(uint64_t p = (_ff)->r.spos; (_ff)->r.spos < (_ff)->r.epos && p < w.r.epos; p++) { \
+    for(size_t p = (_ff)->r.spos; (_ff)->r.spos < (_ff)->r.epos && p < w.r.epos; p++) { \
         t = p < (_ff)->r.epos \
             ? _mm_subs_epu16(_mm_load_si128(&(_tdp)[p].t), (_adjv)) \
             : _mm_shuffle_epi8(t, fbcv); \
@@ -1024,7 +1028,7 @@ void *dz_mem_stream_right_alloc(
 #define _column_max() ({ \
     /* dz_scan takes the max for each node, which may be less than t */ \
     if(dz_unlikely(w.inc < dz_rm_ofs(_mm_extract_epi16(tmaxv, 0)))) { \
-        for(uint64_t p = w.r.spos; p < w.r.epos; p++) { maxv = _mm_max_epu16(maxv, _mm_load_si128(&cdp[p].s)); } \
+        for(size_t p = w.r.spos; p < w.r.epos; p++) { maxv = _mm_max_epu16(maxv, _mm_load_si128(&cdp[p].s)); } \
     } \
     _hmax_vector(maxv); \
 })
@@ -1033,7 +1037,7 @@ void *dz_mem_stream_right_alloc(
     _mm_extract_epi16(cdp[_p].t, 7) == _mm_extract_epi16(_mm_max_epu16(tmaxv, tb), 0) \
 )
 #else
-#define _init_xdrop()               __m128i maxv = minv, tb = _mm_set1_epi16(dz_add_ofs(w.inc));
+#define _init_xdrop()               __m128i maxv = minv, tb = _mm_set1_epi16((int16_t)dz_add_ofs(w.inc));
 #define _load_tmax(_t)              __m128i t = tb;
 #define _store_tmax(_p, _t)         ;
 #define _merge_tmax(_dp, _ff, _tdp, _adjv)      ;
@@ -1081,7 +1085,7 @@ void *dz_mem_stream_right_alloc(
         _mm_set1_epi16(query->qlen % L + 1), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7) \
     ); \
     __m128i mv = minv; \
-    for(uint64_t p = w.r.spos; p < w.r.epos; p++) { \
+    for(size_t p = w.r.spos; p < w.r.epos; p++) { \
         __m128i const s = _mm_load_si128(&cdp[p].s); \
         mv = _mm_max_epu16(mv, p == query->blen - 1 ? _mm_and_si128(s, tailv) : s); \
     } \
@@ -1090,9 +1094,9 @@ void *dz_mem_stream_right_alloc(
 
 /* updates e, f, s, ps and pf; maxv through _xdrop_vector */
 #define _update_vector(_p) { \
-    __m128i sc = _add_bonus(_p, _calc_score_profile(_p)); \
+    __m128i sv = _add_bonus(_p, _calc_score_profile(_p)); \
     __m128i te = _mm_subs_epu16(_mm_max_epu16(e, _mm_subs_epu16(s, div)), dev); \
-    __m128i ts = _mm_max_epu16(te, _mm_subs_epu16(_mm_adds_epu16(sc, _mm_alignr_epi8(s, ps, 14)), ofs)); \
+    __m128i ts = _mm_max_epu16(te, _mm_subs_epu16(_mm_adds_epu16(sv, _mm_alignr_epi8(s, ps, 14)), ofs)); \
     ps = s; \
     /* vertical gap by a prefix max, with the extension to each row added in advance */ \
     __m128i tx = _mm_adds_epu16(ts, gevr); \
@@ -1131,7 +1135,7 @@ void *dz_mem_stream_right_alloc(
     for(size_t i = 0; i < (_size); i++) { dz_assert(_mat[i] >= -DZ_SCORE_OFS && _mat[i] < DZ_SCORE_OFS); } \
 }
 
-#define _gap_score(_len)            ( dz_add_ofs(-(gap_open + (_len) * gap_extend)) )
+#define _gap_score(_len)            ( (int16_t)dz_add_ofs(-(gap_open + (_len) * gap_extend)) )
 
 /*
  * score_matrix: match award in positive, mismatch penalty in negative. s(A,A) at [0], s(A,C) at [1], ... s(T,T) at [15]
@@ -1175,8 +1179,8 @@ struct dz_s *_dz(init_intl)(
     _mm_store_si128((__m128i *)&self->matrix[16], _mm_setzero_si128());
 
     /* transpose */
-    for(uint64_t i = 0; i < DZ_MAT_SIZE; i++) {
-        for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
+    for(size_t i = 0; i < DZ_MAT_SIZE; i++) {
+        for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
             self->protein_matrix[j * DZ_MAT_SIZE + i] = score_matrix[i * DZ_MAT_SIZE + j] + DZ_SCORE_OFS;
         }
     }
@@ -1189,24 +1193,24 @@ struct dz_s *_dz(init_intl)(
 #ifdef DZ_QUAL_ADJ
     /* load the quality adjusted matrices immediately after the dz_s */
     __m128i *qual_adj_mats = (__m128i *)(self + 1);
-    for(uint64_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
+    for(size_t i = 0; i < DZ_NUM_QUAL_SCORES; ++i) {
         __m128i const qmat = _mm_loadu_si128(((__m128i const *)qual_adj_score_matrix) + i);
         _mm_store_si128(qual_adj_mats + (i * 2), _mm_add_epi8(qmat, ofs));
         _mm_store_si128(qual_adj_mats + (i * 2 + 1), ofs);
     }
 #endif
 
-    __m128i const giv = _mm_set1_epi16(gap_open);
-    __m128i const gev = _mm_set1_epi16(gap_extend);
+    __m128i const giv = _mm_set1_epi16((int16_t)gap_open);
+    __m128i const gev = _mm_set1_epi16((int16_t)gap_extend);
     _mm_store_si128((__m128i *)self->giv, giv);
     _mm_store_si128((__m128i *)self->gev, gev);
-    _mm_store_si128((__m128i *)self->div, _mm_set1_epi16(del_open));
-    _mm_store_si128((__m128i *)self->dev, _mm_set1_epi16(del_extend));
+    _mm_store_si128((__m128i *)self->div, _mm_set1_epi16((int16_t)del_open));
+    _mm_store_si128((__m128i *)self->dev, _mm_set1_epi16((int16_t)del_extend));
     debug("gi(%u), ge(%u), gd(%u), gde(%u)", gap_open, gap_extend, del_open, del_extend);
 
     /* initialize and memoize the vectors we need to compute the root */
     __m128i riv = _mm_setr_epi16(
-        dz_add_ofs(0), _gap_score(1), _gap_score(2), _gap_score(3),
+        (int16_t)dz_add_ofs(0), _gap_score(1), _gap_score(2), _gap_score(3),
         _gap_score(4), _gap_score(5), _gap_score(6), _gap_score(7)
     );
     _mm_store_si128((__m128i *)self->riv, riv);
@@ -1271,12 +1275,12 @@ struct dz_alignment_init_s dz_align_init(
     dz_assert(
         dz_max2(self->giv[0], self->div[0]) + (uint64_t)dz_max2(self->gev[0], self->dev[0]) * max_gap_len <= DZ_XT_MAX
     );
-    int16_t xt = dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len;
+    uint16_t xt = (uint16_t)(dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len);
 
 #if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
     int32_t const gi = self->giv[0], ge = self->gev[0];
-    size_t root_len = 1 + (xt < gi ? 0 : (size_t)(xt - gi) / ge);
-    __m128i const xtv = _mm_set1_epi16(dz_add_ofs(-xt));
+    size_t root_len = 1 + (xt < gi ? 0 : (size_t)((xt - gi) / ge));
+    __m128i const xtv = _mm_set1_epi16((int16_t)dz_add_ofs(-xt));
 #else
     size_t root_len = max_gap_len;
     /* keep all; the head cell of each vector is above -xt, so no vector is X-dropped */
@@ -1287,22 +1291,18 @@ struct dz_alignment_init_s dz_align_init(
     struct dz_forefront_s w = {
         { 0, (uint32_t)max_gap_vec_len }, 0, 0, 0, 0, 0, 0, NULL, NULL
     };
-    struct dz_forefront_s *a = &w;
-    struct dz_swgv_s *dp = _begin_column_head(0, max_gap_vec_len, 0, &a, 0);
+    struct dz_swgv_s *dp = _begin_column_head(0, max_gap_vec_len, 0, NULL, 0);
 
     /* e, f, and s needed for _store_vector */
     __m128i const e = _mm_set1_epi16(dz_add_ofs(DZ_CELL_MIN));
-    __m128i s = _mm_load_si128((__m128i const *)self->riv);
+    __m128i v = _mm_load_si128((__m128i const *)self->riv);
     for(size_t p = 0; p < max_gap_vec_len; p++) {
-        __m128i const xkeep = _mm_cmpeq_epi16(_mm_subs_epu16(xtv, s), _mm_setzero_si128());
-        __m128i const t = s;
-        {
-            __m128i const s = _mm_and_si128(t, xkeep), f = s;
-            _store_vector(&dp[p]);
-        }
-        _store_tmax(&dp[p], _mm_set1_epi16(dz_add_ofs(0)));
-        if(p == 0) { s = _mm_load_si128((__m128i const *)self->rev); }
-        s = _mm_subs_epu16(s, _mm_slli_epi16(_mm_load_si128((__m128i const *)self->gev), 3));
+        __m128i const xkeep = _mm_cmpeq_epi16(_mm_subs_epu16(xtv, v), _mm_setzero_si128());
+        __m128i const s = _mm_and_si128(v, xkeep), f = s;
+        _store_vector(&dp[p]);
+        _store_tmax(&dp[p], _mm_set1_epi16((int16_t)dz_add_ofs(0)));
+        if(p == 0) { v = _mm_load_si128((__m128i const *)self->rev); }
+        v = _mm_subs_epu16(v, _mm_slli_epi16(_mm_load_si128((__m128i const *)self->gev), 3));
     }
 
 #ifdef DZ_EXACT_BLAST
@@ -1434,7 +1434,7 @@ void _dz(flush)(
         _mm_store_si128((__m128i *)&(_dst)[(_ofs) + i], _mm_alignr_epi8(tv, pv, 15)); \
         pv = tv; \
     } \
-    (_dst)[(_ofs) + dz_rounddown(qlen, sizeof(__m128i))] = _mm_extract_epi8(pv, 15); \
+    (_dst)[(_ofs) + dz_rounddown(qlen, sizeof(__m128i))] = (uint8_t)_mm_extract_epi8(pv, 15); \
     for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) { \
         (_dst)[(_ofs) + i + 1] = (_cell); \
     } \
@@ -1450,10 +1450,10 @@ void _dz(flush)(
     static uint8_t const prof_rch[8] = { rA, rC, rG, rT, rN, 0, 0, 0 }; \
     uint8_t *prof = &(_q)->arr[(_pack_size)]; \
     for(size_t r = 0; r < DZ_PROF_ROWS; r++) { \
-        __m128i const rv = _mm_set1_epi8(prof_rch[r]); \
+        __m128i const bv = _mm_set1_epi8((int8_t)prof_rch[r]); \
         for(size_t i = 0; i < (_pack_size); i += sizeof(__m128i)) { \
             __m128i const qv = _mm_load_si128((__m128i const *)&(_q)->arr[i]); \
-            __m128i const sv = _dz_shuffle_score(self->matrix, _mm_or_si128(rv, qv)); \
+            __m128i const sv = _dz_shuffle_score(self->matrix, _mm_or_si128(bv, qv)); \
             _mm_store_si128((__m128i *)&prof[r * (_pack_size) + i], sv); \
         } \
     } \
@@ -1467,17 +1467,17 @@ void _dz(flush)(
 #endif
 
 #define _init_query(_pack_size) ({ \
-    struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc( \
+    struct dz_query_s *_q = (struct dz_query_s *)dz_mem_malloc( \
         dz_mem(self), sizeof(struct dz_query_s) + (1 + _tail_rows()) * (_pack_size)); \
-    *q = (struct dz_query_s){ \
+    *_q = (struct dz_query_s){ \
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
         .arr_end = (uint32_t)(_pack_size), \
         .q = query, \
         .qlen = (uint32_t)qlen, \
         .bonus = { 0 } \
     }; \
-    _set_bonus(q); \
-    q; \
+    _set_bonus(_q); \
+    _q; \
 })
 
 static __dz_vectorize
@@ -1585,22 +1585,22 @@ struct dz_query_s *_dz(pack_query_reverse)(
         _mm_storeu_si128((__m128i *)&(_dst)[i], _mm_alignr_epi8(tv, pv, 15)); \
         pv = tv; \
     } \
-    (_dst)[dz_rounddown(qlen, sizeof(__m128i))] = _mm_extract_epi8(pv, 15); \
+    (_dst)[dz_rounddown(qlen, sizeof(__m128i))] = (int8_t)_mm_extract_epi8(pv, 15); \
     for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) { (_dst)[i + 1] = (_cell); } \
     for(size_t i = qlen; i < dz_roundup(qlen + 1, L); i++) { (_dst)[i + 1] = (_pad); } \
 }
 
 #define _init_query() ({ \
-    struct dz_query_s *q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), \
+    struct dz_query_s *_q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), \
         sizeof(struct dz_query_s) + DZ_MAT_SIZE * dz_roundup(qlen + 1, L) + sizeof(__m128i)); \
-    *q = (struct dz_query_s){ \
+    *_q = (struct dz_query_s){ \
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
         .q = query, \
         .qlen = (uint32_t)qlen, \
         .bonus = { 0 } \
     }; \
-    _set_bonus(q); \
-    q; \
+    _set_bonus(_q); \
+    _q; \
 })
 
 #define _lookup_score(_qv) ({ \
@@ -1621,7 +1621,7 @@ struct dz_query_s *dz_pack_query_forward(
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_query_s *q = _init_query();
 
-    for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
+    for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
         size_t const clen = dz_roundup(qlen + 1, L);
         int8_t *a = (int8_t *)&q->arr[j * clen];
         a[0] = DZ_SCORE_OFS;        /* row 0; zero score, used by dz_scan */
@@ -1660,7 +1660,7 @@ struct dz_query_s *dz_pack_query_reverse(
     static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
         15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
     };
-    for(uint64_t j = 0; j < DZ_MAT_SIZE; j++) {
+    for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
         size_t const clen = dz_roundup(qlen + 1, L);
         int8_t *a = (int8_t *)&q->arr[j * clen];
         a[0] = DZ_SCORE_OFS;        /* row 0; zero score, used by dz_scan */
@@ -1708,7 +1708,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     struct dz_query_s const *query,
     struct dz_forefront_s const **forefronts, size_t n_forefronts,
     char const *ref, int32_t rlen, uint32_t rid, uint16_t xt,
-    uint16_t init_s)
+    int16_t init_s)
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     dz_assert(xt <= DZ_XT_MAX);
@@ -1755,7 +1755,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     w.rlen = rlen;
     w.rid = rid;
     w.query = query;
-    uint64_t adj[n_forefronts];
+    uint32_t adj[n_forefronts];
     _init_xdrop_consts();
 
     /* merge the incoming vectors */
@@ -1774,16 +1774,16 @@ struct dz_forefront_s const *_dz(extend_intl)(
         w.r.epos = dz_min2(w.r.epos, query->blen);
         debug("start extension [%u, %u), inc(%d), max(%d), stack(%p, %p), rlen(%d)",
             w.r.spos, w.r.epos, w.inc, w.max,
-            dz_mem(self)->stack.top, dz_mem(self)->stack.end, (int32_t)rlen);
+            dz_mem(self)->stack.top, dz_mem(self)->stack.end, rlen);
         if(init_s != 0) {
             for(size_t i = 0; i < n_forefronts; i++) {
-                adj[i] = w.max - (forefronts[i]->max - forefronts[i]->inc);     /* base = max - inc */
-                debug("i(%zu), adj(%" PRIu64 ")", i, adj[i]);
+                adj[i] = (uint32_t)(w.max - (forefronts[i]->max - forefronts[i]->inc));     /* base = max - inc */
+                debug("i(%zu), adj(%u)", i, adj[i]);
             }
         }
 
         struct dz_swgv_s *cdp = _begin_column_head(w.r.spos, w.r.epos, w.max, forefronts, n_forefronts);
-        for(uint64_t p = w.r.spos; p < w.r.epos; p++) {
+        for(size_t p = w.r.spos; p < w.r.epos; p++) {
             __m128i const e = _mm_set1_epi16(dz_add_ofs(INT16_MIN)), f = e, s = e;
             _store_vector(&cdp[p]);
             _store_tmax(&cdp[p], tminv);
@@ -1792,9 +1792,9 @@ struct dz_forefront_s const *_dz(extend_intl)(
             debug("Add column %zu", i);
             if(init_s != 0 && adj[i] > UINT16_MAX) { continue; }    /* all the cells are dropped */
             struct dz_swgv_s const *tdp = dz_cswgv(forefronts[i]) - forefronts[i]->r.epos;
-            __m128i const adjv = _mm_set1_epi16(init_s == 0 ? 0 : adj[i]);
+            __m128i const adjv = _mm_set1_epi16((int16_t)(init_s == 0 ? 0 : adj[i]));
             /* the forefront may extend past the query end (e.g. the root), where the merged column is clipped */
-            for(uint64_t p = forefronts[i]->r.spos; p < dz_min2(forefronts[i]->r.epos, w.r.epos); p++) {
+            for(size_t p = forefronts[i]->r.spos; p < dz_min2(forefronts[i]->r.epos, w.r.epos); p++) {
                 __m128i e = _mm_subs_epu16(_mm_load_si128(&tdp[p].e), adjv);
                 __m128i f = _mm_subs_epu16(_mm_load_si128(&tdp[p].f), adjv);
                 __m128i s = _mm_subs_epu16(_mm_load_si128(&tdp[p].s), adjv);
@@ -1814,7 +1814,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     uint8_t const *rt = (uint8_t const *)&ref[rrem - (rlen < 0)];
 
     /* the extension below the band decreases by gev per row until it falls below max - xt */
-    uint64_t const max_ext = 1 + ((uint64_t)xt + DZ_SCORE_OFS) / (L * self->gev[0]);
+    size_t const max_ext = 1 + (xt + DZ_SCORE_OFS) / (L * self->gev[0]);
     int32_t const rebase_max = DZ_CELL_REBASE_MAX - (int32_t)(L * self->gev[0]);    /* gevr is added to the cells */
     while(rrem != 0 && w.r.spos < w.r.epos) {
         _init_rch(query, rt, rrem);
@@ -1824,10 +1824,10 @@ struct dz_forefront_s const *_dz(extend_intl)(
             w, pdp, rch, rrem, rebase, dz_min2(max_ext, query->blen - w.r.epos));
         w.max += rebase; w.inc -= rebase;
 
-        __m128i f = minv, ps = w.r.spos == 0 ? _mm_set1_epi16(dz_add_ofs(init_s)) : minv, pf = minv;
+        __m128i f = minv, ps = w.r.spos == 0 ? _mm_set1_epi16((int16_t)dz_add_ofs(init_s)) : minv, pf = minv;
         _init_xdrop();
         __m128i const ofs = _mm_set1_epi16(DZ_SCORE_OFS);
-        for(uint64_t p = w.r.spos; p < w.r.epos; p++) {
+        for(size_t p = w.r.spos; p < w.r.epos; p++) {
             _load_vector(&pdp[p]);
             _load_tmax(_mm_load_si128(&pdp[p].t));
             _update_vector(p);
@@ -1845,7 +1845,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
             _load_tmax(tmaxv);
             __m128i e = minv, s = minv;
             _update_vector(w.r.epos);
-            uint64_t const ext_end = dz_min2(query->blen, w.r.epos + max_ext);     /* within the reservation */
+            size_t const ext_end = dz_min2(query->blen, w.r.epos + max_ext);     /* within the reservation */
             do {
                 if(_is_dropped()) { break; }
                 _store_vector(&cdp[w.r.epos]);
@@ -1926,17 +1926,17 @@ uint64_t dz_calc_max_qpos(
     if(forefront == NULL || forefront->mcap == NULL) { return(0); }
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     struct dz_cap_s const *pcap = forefront->mcap;
-    __m128i const maxv = _mm_set1_epi16(dz_add_ofs(forefront->inc));
-    for(uint64_t p = pcap->r.spos; p < pcap->r.epos; p++) {
+    __m128i const maxv = _mm_set1_epi16((int16_t)dz_add_ofs(forefront->inc));
+    for(size_t p = pcap->r.spos; p < pcap->r.epos; p++) {
         __m128i const s = _mm_load_si128(&(dz_cswgv(pcap) - pcap->r.epos)[p].s); print_vector(s);
-        uint64_t eq = _mm_movemask_epi8(_mm_cmpeq_epi16(s, maxv));
+        uint32_t eq = (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi16(s, maxv));
         if(eq != 0) {
             /* tzcntq is faster but avoid using it b/c it requires relatively newer archs */
             uint64_t zcnt = (eq - 1) & (~eq & 0x5555);      /* subq, andnq, andq; chain length == 2 */
             zcnt += zcnt>>2; zcnt &= 0x3333;                /* shrq, addq, andq; chain length might be shorter */
             zcnt += zcnt>>4; zcnt &= 0x0f0f;
             zcnt += zcnt>>8; zcnt &= 0x00ff;
-            debug("found, eq(%" PRIx64 "), zcnt(%" PRIu64 "), idx(%" PRIu64 ")", eq, zcnt, p * L + zcnt);
+            debug("found, eq(%x), zcnt(%" PRIu64 "), idx(%" PRIu64 ")", eq, zcnt, p * L + zcnt);
             return(p * L + zcnt);
         }
     }
@@ -1961,29 +1961,29 @@ uint64_t dz_calc_max_pos(
 #define _s(_l, _cap, _idx)          ( ((uint16_t const *)(&_dp(_cap)[_vector_idx(_idx)]._l))[_cell_idx(_idx)] )
 #define _in_band(_cap, _idx)        ( dz_inside((_cap)->r.spos, _vector_idx(_idx), (_cap)->r.epos) )
 #define _unwind_cap(_c)             ( dz_ccap(dz_cswgv(_c) - (_c)->r.epos + (_c)->r.spos) - 1 )
-#define _push_span(_id)             { span->offset = path_base - path; span--; span->id = (_id); }
-#define _push_op(_op)               { *--path = (DZ_CIGAR_OP>>((_op)<<3)) & 0xff; cnt[_op]++; }
+#define _push_span(_id)             { span->offset = (uint32_t)(path_base - path); span--; span->id = (_id); }
+#define _push_op(_op)               { *--path = (uint8_t)(DZ_CIGAR_OP>>((_op)<<3)); cnt[_op]++; }
 
 /* updates pcap */
 #define _find_forefront(_l) { \
     struct dz_forefront_s const **forefront_arr = (struct dz_forefront_s const **)pcap; \
-    uint32_t prev_score = _s(_l, cap, idx) + pcap->r.spos;      /* adj */ \
+    int32_t prev_score = _s(_l, cap, idx) + dz_chead(pcap)->max; \
     size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
-    debug("merging vector, %s(%u), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
+    debug("merging vector, %s(%d), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
     for(size_t i = 0; i < n_forefronts; i++) { \
         struct dz_forefront_s const *ff = forefront_arr[(int64_t)i - (int64_t)n_forefronts]; \
         pcap = dz_ccap(ff); \
-        debug("i(%zu), %s(%u, %u), max(%d), inc(%d), [%u, %u)", \
-            i, #_l, prev_score, (uint32_t)(_s(_l, pcap, idx) + (ff->max - ff->inc)), \
+        debug("i(%zu), %s(%d, %d), max(%d), inc(%d), [%u, %u)", \
+            i, #_l, prev_score, _s(_l, pcap, idx) + (ff->max - ff->inc), \
             ff->max, ff->inc, ff->r.spos, ff->r.epos); \
         /* else out of band columns may be merged incorrectly */ \
         if(!_in_band(pcap, idx)) { \
-            debug("out of range(%" PRIu64 "), [%u, %u)", _vector_idx(idx), pcap->r.spos, pcap->r.epos); \
+            debug("out of range(%zu), [%u, %u)", _vector_idx(idx), pcap->r.spos, pcap->r.epos); \
             continue; \
         } \
         /* adj[i] = w.max - (ffs[i]->max - ffs[i]->inc); base = max - inc */ \
-        if(prev_score == (uint32_t)(_s(_l, pcap, idx) + (ff->max - ff->inc))) { \
-            debug("found, i(%zu), id(%u), prev_score(%u), score(%d), max(%d), inc(%d)", \
+        if(prev_score == _s(_l, pcap, idx) + (ff->max - ff->inc)) { \
+            debug("found, i(%zu), id(%u), prev_score(%d), score(%d), max(%d), inc(%d)", \
                 i, dz_cff(pcap)->rid, prev_score, _s(_l, pcap, idx), ff->max, ff->inc); \
             break; \
         } \
@@ -1995,7 +1995,7 @@ uint64_t dz_calc_max_pos(
     span_head = span; \
     while(1) { \
         cap = pcap; pcap = _unwind_cap(cap); \
-        debug("idx(%" PRIu64 "), cap(%p), pcap(%p), [%u, %u)", idx, cap, pcap, pcap->r.spos, pcap->r.epos); \
+        debug("idx(%zu), cap(%p), pcap(%p), [%u, %u)", idx, cap, pcap, pcap->r.spos, pcap->r.epos); \
         if(dz_likely(!_is_head(pcap))) { break; } \
         debug("head, n_forefronts(%u)", dz_chead(pcap)->n_forefronts); \
         if(pcap->rrem == 0) { debug("reached root"); goto _trace_tail; } \
@@ -2015,7 +2015,7 @@ uint64_t dz_calc_max_pos(
 })
 
 #define _debug_trace(_label) { \
-    debug("test %s, idx(%" PRIu64 "), rbase(%d, %c), qbase(%c), c(%d), e(%d), f(%d), s(%d), " \
+    debug("test %s, idx(%zu), rbase(%d, %c), qbase(%c), c(%d), e(%d), f(%d), s(%d), " \
         "score(%d, %" PRIu64 ", %d), diag(%d)", \
         #_label, idx, rch, '-', '-', dz_rm_ofs(score), \
         dz_rm_ofs(_s(e, cap, idx)), dz_rm_ofs(_s(f, cap, idx)), dz_rm_ofs(_s(s, pcap, idx - 1)), \
@@ -2035,14 +2035,14 @@ struct dz_alignment_s *_dz(trace)(
 {
     size_t const L = sizeof(__m128i) / sizeof(uint16_t);
     if(forefront == NULL || forefront->mcap == NULL) { return(NULL); }
-    uint64_t idx = dz_calc_max_qpos(forefront);
-    uint64_t ref_length = 0, query_length = idx;
+    size_t idx = dz_calc_max_qpos(forefront);
+    uint32_t ref_length = 0, query_length = (uint32_t)idx;
 
     /* allocate aln object */
     size_t aln_size = (
           sizeof(struct dz_alignment_s)
         + (forefront->rcnt + 6) * sizeof(struct dz_path_span_s)
-        + dz_roundup(forefront->rsum + idx + 1, 8) * sizeof(uint8_t)        /* +1 for tail '\0' */
+        + (forefront->rsum + idx + 1) * sizeof(uint8_t)        /* +1 for tail '\0' */
     );
     struct dz_alignment_s *aln = (struct dz_alignment_s *)dz_mem_malloc(dz_mem(self), aln_size);
     struct dz_path_span_s *span = (struct dz_path_span_s *)(aln + 1) + forefront->rcnt + 4, *span_base = span;
@@ -2054,7 +2054,7 @@ struct dz_alignment_s *_dz(trace)(
     struct dz_cap_s const *pcap = forefront->mcap, *cap = NULL;
     struct dz_query_s const *query = forefront->query;
     uint16_t score = _s(s, pcap, idx);
-    int32_t cnt[4] = { 0 };
+    uint32_t cnt[4] = { 0 };
 
     struct dz_path_span_s *span_head = span;        /* span before the last _load_prev_cap */
     uint32_t rch = _load_prev_cap(s, score);
@@ -2062,7 +2062,7 @@ struct dz_alignment_s *_dz(trace)(
         _debug_trace(M);
         if(_in_band(pcap, idx - 1)
             && score == (uint16_t)(_s(s, pcap, idx - 1) + _dz(pair_score)(self, query, rch, idx))) {
-            uint64_t eq = dz_pair_eq(self, query, rch, idx);
+            uint32_t eq = dz_pair_eq(self, query, rch, idx);
             _push_op(eq);
             score = _s(s, pcap, idx - 1); idx--;
             rch = _load_prev_cap(s, score);
@@ -2105,7 +2105,7 @@ _trace_tail:;
 _trace_head:;
 
     /* finish alignment object */
-    uint32_t span_length = span_base - span, path_length = path_base - path;
+    uint32_t span_length = (uint32_t)(span_base - span), path_length = (uint32_t)(path_base - path);
 
     dz_assert((uintptr_t)(aln + 1) <= (uintptr_t)span);
     dz_assert((uintptr_t)(&span[span_length + 1]) <= (uintptr_t)path);
@@ -2116,7 +2116,7 @@ _trace_head:;
     aln->path_length = path_length;
     aln->ref_length = ref_length;
     aln->query_length = query_length;
-    aln->rrem = dz_calc_max_rpos(forefront);
+    aln->rrem = (int32_t)dz_calc_max_rpos(forefront);
     aln->score = forefront->max;
     aln->mismatch_count = cnt[0];
     aln->match_count = cnt[1];
@@ -2125,7 +2125,7 @@ _trace_head:;
 
     /* finish offsets */
     span[0].offset = 0;
-    for(size_t i = 1; i < (size_t)aln->span_length; i++) {
+    for(size_t i = 1; i < span_length; i++) {
         span[i].offset = path_length - span[i].offset;
     }
     span[span_length].offset = path_length;
