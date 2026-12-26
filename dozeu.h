@@ -174,18 +174,15 @@ struct dz_query_s {
     char const *q;
     uint32_t qlen;
     int32_t bonus;
-    uint32_t _pad[2];
-    uint8_t arr[];
+    uint8_t arr[] __attribute__(( aligned(16) ));
 };
 typedef struct dz_query_s dz_query_t;
-dz_static_assert(sizeof(struct dz_query_s) % sizeof(__m128i) == 0);
 
 /* node (reference) */
 struct dz_node_s {
     int32_t id, len;
     uint8_t const *ptr;
 };
-dz_static_assert(sizeof(struct dz_node_s) % sizeof(__m128i) == 0);
 
 /*
  * The Dozeu DP matrix for a node looks like:
@@ -227,13 +224,13 @@ struct dz_head_s {
     int32_t max;                /* w.max at the merge */
     uint32_t epos;              /* always zero, to distinguish from dz_cap_s */
     uint32_t rch, n_forefronts;
-};
+} __attribute__(( aligned(16) ));
 
 struct dz_cap_s {
     struct dz_range_s r;
     uint32_t rch;
     int32_t rrem;
-};
+} __attribute__(( aligned(16) ));
 
 struct dz_forefront_s {
     struct dz_range_s r;        /* the range that applies to the preceding column */
@@ -242,10 +239,9 @@ struct dz_forefront_s {
     uint32_t rsum, rcnt;
     int32_t max, inc;
     int32_t xinc;               /* inc without the bonus; the X-drop is measured from this */
-    uint32_t _pad[3];
     struct dz_query_s const *query;
     struct dz_cap_s const *mcap;
-};
+} __attribute__(( aligned(16) ));
 typedef struct dz_forefront_s dz_forefront_t;
 
 /* the forefront for the alignment root, and the x-drop threshold computed from the max gap length */
@@ -255,9 +251,6 @@ struct dz_alignment_init_s {
 };
 typedef struct dz_alignment_init_s dz_alignment_init_t;
 
-dz_static_assert(sizeof(struct dz_swgv_s) % sizeof(__m128i) == 0);
-dz_static_assert(sizeof(struct dz_cap_s) % sizeof(__m128i) == 0);
-dz_static_assert(sizeof(struct dz_forefront_s) % sizeof(__m128i) == 0);
 /* _unwind_cap steps back over a head cap by sizeof(struct dz_cap_s) */
 dz_static_assert(sizeof(struct dz_head_s) == sizeof(struct dz_cap_s));
 
@@ -309,7 +302,7 @@ struct dz_stack_s {
 struct dz_mem_s {
     struct dz_mem_block_s blk;
     struct dz_stack_s stack;
-};
+} __attribute__(( aligned(16) ));
 
 /* the number of bytes available to allocate in the current active block */
 #define dz_mem_stack_rem(_mem)      ( (size_t)((_mem)->stack.end - (_mem)->stack.top) )
@@ -319,9 +312,8 @@ struct dz_s {
     int8_t matrix[32];
     uint16_t giv[8], gev[8], div[8], dev[8], riv[8], rev[8];
     int8_t protein_matrix[];
-};
+} __attribute__(( aligned(16) ));
 typedef struct dz_s dz_t;
-dz_static_assert(sizeof(struct dz_s) % sizeof(__m128i) == 0);
 #define dz_mem(_self)               ( (struct dz_mem_s *)(_self) - 1 )
 
 /* alphabets and scores */
@@ -1285,7 +1277,7 @@ struct dz_alignment_init_s dz_align_init(
     size_t max_gap_vec_len = dz_roundup(root_len, L) / L;
 
     struct dz_forefront_s w = {
-        { 0, (uint32_t)max_gap_vec_len }, 0, 0, 0, 0, 0, 0, 0, { 0, 0, 0 }, NULL, NULL
+        { 0, (uint32_t)max_gap_vec_len }, 0, 0, 0, 0, 0, 0, 0, NULL, NULL
     };
     struct dz_swgv_s *dp = _begin_column_head(0, max_gap_vec_len, 0, NULL, 0);
 
@@ -1749,7 +1741,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     __m128i const dev = _mm_load_si128((__m128i const *)self->dev);
 
     struct dz_forefront_s w = {
-        { UINT32_MAX, 0 }, 0, 0, 0, 0, 0, 0, 0, { 0, 0, 0 }, NULL, NULL
+        { UINT32_MAX, 0 }, 0, 0, 0, 0, 0, 0, 0, NULL, NULL
     };
     w.rlen = rlen;
     w.rid = rid;
