@@ -675,6 +675,25 @@ static void test_extend_query_tail(void) {
 	dz_destroy(dz);
 }
 
+static void test_extend_max_gap_len(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 8);
+	char const *seq = dz_ut_sel("TTTTTTTTACGACGGACCAGCAAC",
+		"\x3\x3\x3\x3\x3\x3\x3\x3\x0\x1\x2\x0\x1\x2\x2\x0\x1\x1\x0\x2\x1\x0\x0\x1", "");
+
+	struct dz_query_s const *q = dz_pack_query(dz, &seq[8], 0, 16);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, seq, 24, 1, aln_init.xt);
+	assert(forefront->max == 32 - (5 + 8));
+
+#ifndef DZ_EXACT_BLAST		/* BLAST does not open an alignment with the longest insertion */
+	q = dz_pack_query(dz, seq, 0, 24);
+	forefront = dz_extend(dz, q, &aln_init.root, 1, &seq[8], 16, 1, aln_init.xt);
+	assert(forefront->max == 32 - (5 + 8));
+#endif
+
+	dz_destroy(dz);
+}
+
 /* the extension below a narrow band outgrows the band */
 static void test_extend_long_ins(void) {
 	static int8_t const score_matrix[16] = {
@@ -726,7 +745,7 @@ static void test_extend_linear_gap(void) {
 	dz_destroy(dz);
 }
 
-/* 21 with the X-drop on each cell, 18 on each vector */
+/* 21 with the X-drop on each cell, 24 on each vector */
 static void test_extend_xdrop_cell(void) {
 	static int8_t const score_matrix[16] = {
 		4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4
@@ -734,7 +753,7 @@ static void test_extend_xdrop_cell(void) {
 #if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
 	int32_t const score = 21, ref_length = 11, query_length = 10;
 #else
-	int32_t const score = 18, ref_length = 7, query_length = 7;
+	int32_t const score = 24, ref_length = 13, query_length = 10;
 #endif
 	struct dz_s *dz = dz_init(score_matrix, 8, 1);
 	assert(dz != NULL);
@@ -745,7 +764,7 @@ static void test_extend_xdrop_cell(void) {
 		0,
 #endif
 		10);
-	struct dz_alignment_init_s aln_init = dz_align_init(dz, 1);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 2);
 	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
 		dz_ut_sel("CTGTTCATGAGAG", "\x1\x3\x2\x3\x3\x1\x0\x3\x2\x0\x2\x0\x2", ""), 13, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == score);
@@ -798,7 +817,7 @@ static void test_extend_xdrop_leading_drop(void) {
 		0,
 #endif
 		11);
-	struct dz_alignment_init_s aln_init = dz_align_init(dz, 2);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 1);
 	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
 		dz_ut_sel("TGACAAC", "\x3\x2\x0\x1\x0\x0\x1", ""), 7, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 10);
@@ -1205,6 +1224,7 @@ int main(void)
 #ifndef DZ_PROTEIN
 	test_extend_n();
 	test_extend_query_tail();
+	test_extend_max_gap_len();
 	test_extend_long_ins();
 	test_extend_linear_gap();
 	test_extend_xdrop_cell();
