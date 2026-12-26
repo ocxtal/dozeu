@@ -483,6 +483,26 @@ static void test_is_terminated(void) {
 	dz_destroy(dz);
 }
 
+/* the last match rebases the scores */
+static void test_gt_rebase(void) {
+	int32_t const match = dz_ut_sel(2, 2, 4), gap_extend = 1;
+	size_t const len = (DZ_CELL_REBASE_MAX - 8 * gap_extend) / match + 1;
+	char *query = (char *)malloc(len + 3), *ref = (char *)malloc(len + 3);
+	memset(query, dz_ut_sel('A', 0, 'A'), len + 3);
+	memset(ref, dz_ut_sel('A', 0, 'A'), len);
+	memset(&ref[len], dz_ut_sel('C', 1, 'W'), 3);
+
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_query_s const *q = dz_pack_query(dz, query, 0, len + 3);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, ref, len + 3, 1, aln_init.xt);
+	assert(dz_gt(forefront));
+
+	dz_destroy(dz);
+	free(query);
+	free(ref);
+}
+
 static void test_null_input(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, dz_unittest_query_length);
@@ -1184,6 +1204,7 @@ int main(void)
 	test_trace_no_path();
 	test_calc_max_pos();
 	test_is_terminated();
+	test_gt_rebase();
 	test_null_input();
 	test_trace_head_ins();
 	test_scan();

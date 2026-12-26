@@ -1819,7 +1819,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     while(rrem != 0 && w.r.spos < w.r.epos) {
         _init_rch(query, rt, rrem);
         /* rebase the scores before they overflow; not for dz_scan whose head score is absolute */
-        int32_t const rebase = (init_s != 0 && w.inc > rebase_max) ? w.inc : 0;
+        int32_t const rebase = (init_s != 0 && w.inc > rebase_max) ? w.inc - 1 : 0;     /* dz_gt needs a positive inc */
         struct dz_swgv_s *cdp = _begin_column(
             w, pdp, rch, rrem, rebase, dz_min2(max_ext, query->blen - w.r.epos));
         w.max += rebase; w.inc -= rebase;
