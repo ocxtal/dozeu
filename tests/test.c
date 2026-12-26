@@ -220,7 +220,7 @@ static void test_extend_base_revcomp(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	assert(dz != NULL);
 
-	char revcomp[dz_unittest_query_length];
+	char *revcomp = (char *)malloc(dz_unittest_query_length);
 	for(size_t i = 0; i < dz_unittest_query_length; i++) {
 		switch(dz_unittest_query[dz_unittest_query_length - i - 1]) {
 			case 'A': revcomp[i] = 'T'; break;
@@ -279,6 +279,7 @@ static void test_extend_base_revcomp(void) {
 
 		(void)forefront;
 	}
+	free(revcomp);
 	dz_destroy(dz);
 }
 

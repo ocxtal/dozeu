@@ -1,6 +1,9 @@
 CC = gcc
+CXX = g++
 OFLAGS = -O3
-CFLAGS = $(OFLAGS) -std=c99 -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wno-type-limits -Wno-unused-variable -Wno-unused-function -march=native -g
+COMMON_FLAGS = $(OFLAGS) -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion -Wno-type-limits -Wno-unused-variable -Wno-unused-function -march=native -g
+CFLAGS = -std=c99 $(COMMON_FLAGS)
+CXXFLAGS = -std=c++11 $(COMMON_FLAGS)
 CPPFLAGS = -I.
 BUILD = build
 
@@ -12,7 +15,7 @@ FLAGS.sym = -DDZ_SYMMETRIC_XDROP
 
 ALPHABETS = ascii 2bit protein
 EXAMPLES = $(ALPHABETS:%=$(BUILD)/example.%)
-TESTS = $(foreach a,$(ALPHABETS),$(BUILD)/test.$(a) $(BUILD)/test.$(a).exact $(BUILD)/test.$(a).sym)
+TESTS = $(foreach a,$(ALPHABETS:%=test.%) $(ALPHABETS:%=test_cc.%),$(BUILD)/$(a) $(BUILD)/$(a).exact $(BUILD)/$(a).sym)
 
 all: $(EXAMPLES)
 
@@ -21,6 +24,9 @@ $(BUILD)/example.%: examples/%.c | $(BUILD)
 
 $(BUILD)/test.%: tests/test.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(foreach w,$(subst ., ,$*),$(FLAGS.$(w))) $(CFLAGS) -MMD -MP -MT $@ -MF $@.d -o $@ $<
+
+$(BUILD)/test_cc.%: tests/test.cc | $(BUILD)
+	$(CXX) $(CPPFLAGS) $(foreach w,$(subst ., ,$*),$(FLAGS.$(w))) $(CXXFLAGS) -MMD -MP -MT $@ -MF $@.d -o $@ $<
 
 $(BUILD):
 	mkdir -p $@
@@ -33,4 +39,6 @@ clean:
 
 .PHONY: all test clean
 
+# make remakes included files, and test.% would overwrite test.*.d with a binary
+$(wildcard $(BUILD)/*.d): ;
 -include $(wildcard $(BUILD)/*.d)

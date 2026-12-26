@@ -13,22 +13,25 @@ jobs:
       matrix:
         include:
           # x86_64
-          - { os: ubuntu-22.04, cc: gcc-10 }
-          - { os: ubuntu-22.04, cc: clang-13 }
-          - { os: ubuntu-24.04, cc: gcc-12 }
-          - { os: ubuntu-24.04, cc: clang-16 }
-          - { os: ubuntu-26.04, cc: gcc-15 }
-          - { os: ubuntu-26.04, cc: clang-22 }
+          - { os: ubuntu-22.04, cc: gcc-10, cxx: g++-10 }
+          - { os: ubuntu-22.04, cc: clang-13, cxx: clang++-13 }
+          - { os: ubuntu-24.04, cc: gcc-12, cxx: g++-12 }
+          - { os: ubuntu-24.04, cc: clang-16, cxx: clang++-16 }
+          - { os: ubuntu-26.04, cc: gcc-15, cxx: g++-15 }
+          - { os: ubuntu-26.04, cc: clang-22, cxx: clang++-22 }
           # aarch64
-          - { os: ubuntu-24.04-arm, cc: gcc-12 }
-          - { os: ubuntu-24.04-arm, cc: gcc-14 }
-          - { os: ubuntu-24.04-arm, cc: clang-16 }
-          - { os: ubuntu-24.04-arm, cc: clang-18 }
+          - { os: ubuntu-24.04-arm, cc: gcc-12, cxx: g++-12 }
+          - { os: ubuntu-24.04-arm, cc: gcc-14, cxx: g++-14 }
+          - { os: ubuntu-24.04-arm, cc: clang-16, cxx: clang++-16 }
+          - { os: ubuntu-24.04-arm, cc: clang-18, cxx: clang++-18 }
+          - { os: ubuntu-26.04-arm, cc: gcc-15, cxx: g++-15 }
+          - { os: ubuntu-26.04-arm, cc: clang-22, cxx: clang++-22 }
+          - { os: macos-26, cc: clang, cxx: clang++ }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: true
       - run: ${{ matrix.cc }} --version
-      - run: make test CC=${{ matrix.cc }}
-      - run: make clean && make test CC=${{ matrix.cc }} OFLAGS='-O1 -fsanitize=address,undefined -fno-sanitize-recover=all'
+      - run: make test CC=${{ matrix.cc }} CXX=${{ matrix.cxx }}
+      - run: make clean && make test CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} OFLAGS='-O1 -fsanitize=address,undefined -fno-sanitize-recover=all'

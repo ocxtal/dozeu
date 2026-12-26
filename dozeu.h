@@ -1073,7 +1073,7 @@ void *dz_mem_stream_right_alloc(
 #define _column_max_in_query(_cap, _query) ({ \
     struct dz_swgv_s const *dp = _dp(_cap); \
     __m128i const tailv = _mm_cmpgt_epi16( \
-        _mm_set1_epi16((_query)->qlen % L + 1), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7) \
+        _mm_set1_epi16((int16_t)((_query)->qlen % L + 1)), _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7) \
     ); \
     __m128i mv = _mm_setzero_si128(); \
     for(size_t p = (_cap)->r.spos; p < (_cap)->r.epos; p++) { \
@@ -1306,7 +1306,7 @@ struct dz_alignment_init_s dz_align_init(
     if(root_len > 1) {
         struct dz_swgv_s *bp = &dp[(root_len - 1) / L];
         __m128i const bm = _mm_cmpeq_epi16(
-            _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7), _mm_set1_epi16((root_len - 1) % L)
+            _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7), _mm_set1_epi16((int16_t)((root_len - 1) % L))
         );
         __m128i const bs = _mm_load_si128(&bp->s);
         __m128i const be = _mm_subs_epu16(bs, _mm_load_si128((__m128i const *)self->div));
@@ -1470,7 +1470,8 @@ void _dz(flush)(
         .arr_end = (uint32_t)(_pack_size), \
         .q = query, \
         .qlen = (uint32_t)qlen, \
-        .bonus = 0 \
+        .bonus = 0, \
+        ._pad = { 0 } \
     }; \
     _set_bonus(_q); \
     _q; \
@@ -1591,9 +1592,11 @@ struct dz_query_s *_dz(pack_query_reverse)(
         sizeof(struct dz_query_s) + DZ_MAT_SIZE * dz_roundup(qlen + 1, L) + sizeof(__m128i)); \
     *_q = (struct dz_query_s){ \
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
+        .arr_end = 0, \
         .q = query, \
         .qlen = (uint32_t)qlen, \
-        .bonus = 0 \
+        .bonus = 0, \
+        ._pad = { 0 } \
     }; \
     _set_bonus(_q); \
     _q; \
@@ -1751,7 +1754,6 @@ struct dz_forefront_s const *_dz(extend_intl)(
     w.rlen = rlen;
     w.rid = rid;
     w.query = query;
-    uint32_t adj[n_forefronts];
     _init_xdrop_consts();
 
     /* merge the incoming vectors */
@@ -1775,12 +1777,6 @@ struct dz_forefront_s const *_dz(extend_intl)(
         debug("start extension [%u, %u), inc(%d), max(%d), stack(%p, %p), rlen(%d)",
             w.r.spos, w.r.epos, w.inc, w.max,
             dz_mem(self)->stack.top, dz_mem(self)->stack.end, rlen);
-        if(init_s != 0) {
-            for(size_t i = 0; i < n_forefronts; i++) {
-                adj[i] = (uint32_t)(w.max - (forefronts[i]->max - forefronts[i]->inc));     /* base = max - inc */
-                debug("i(%zu), adj(%u)", i, adj[i]);
-            }
-        }
 
         struct dz_swgv_s *cdp = _begin_column_head(w.r.spos, w.r.epos, w.max, forefronts, n_forefronts);
         for(size_t p = w.r.spos; p < w.r.epos; p++) {
@@ -1789,10 +1785,12 @@ struct dz_forefront_s const *_dz(extend_intl)(
             _store_tmax(&cdp[p], tminv);
         }
         for(size_t i = 0; i < n_forefronts; i++) {
-            debug("Add column %zu", i);
-            if(init_s != 0 && adj[i] > UINT16_MAX) { continue; }    /* all the cells are dropped */
+            /* base = max - inc */
+            uint32_t const adj = init_s == 0 ? 0 : (uint32_t)(w.max - (forefronts[i]->max - forefronts[i]->inc));
+            debug("Add column %zu, adj(%u)", i, adj);
+            if(adj > UINT16_MAX) { continue; }    /* all the cells are dropped */
             struct dz_swgv_s const *tdp = dz_cswgv(forefronts[i]) - forefronts[i]->r.epos;
-            __m128i const adjv = _mm_set1_epi16((int16_t)(init_s == 0 ? 0 : adj[i]));
+            __m128i const adjv = _mm_set1_epi16((int16_t)adj);
             /* the forefront may extend past the query end (e.g. the root), where the merged column is clipped */
             for(size_t p = forefronts[i]->r.spos; p < dz_min2(forefronts[i]->r.epos, w.r.epos); p++) {
                 __m128i e = _mm_subs_epu16(_mm_load_si128(&tdp[p].e), adjv);
@@ -2096,7 +2094,7 @@ struct dz_alignment_s *_dz(trace)(
         }
         /* dz_scan alignment starting at the top cell of this column; this column is not a part of the alignment */
         if(idx == 0) { ref_length--; span = span_head; goto _trace_head; }
-        dz_assert(!"traceback lost the path");
+        dz_assert(0 && "traceback lost the path");
         abort();        /* never loop here even if dz_assert is disabled */
     }
 _trace_tail:;
