@@ -952,8 +952,8 @@ void *dz_mem_stream_right_alloc(
 
 #define _init_xdrop() \
     __m128i maxv = minv; \
-    /* next offset == current max thus X-drop threshold is always -xt */ \
-    __m128i const xtv = _mm_set1_epi16((int16_t)dz_add_ofs(_xinc - xt)); \
+    /* relative to the base as the scores are; -1 to keep the longest gap, which costs xt */ \
+    __m128i const xtv = _mm_set1_epi16((int16_t)dz_add_ofs(_xinc - xt - 1)); \
     size_t first_drop = w.r.epos;
 
 #define _load_tmax(_t)              ;
@@ -1273,13 +1273,11 @@ struct dz_alignment_init_s dz_align_init(
     );
     uint16_t xt = (uint16_t)(dz_max2(self->giv[0], self->div[0]) + dz_max2(self->gev[0], self->dev[0]) * max_gap_len);
 
+    size_t root_len = 1 + (size_t)((xt - self->giv[0]) / self->gev[0]);
 #if defined(DZ_EXACT_BLAST) || defined(DZ_SYMMETRIC_XDROP)
-    int32_t const gi = self->giv[0], ge = self->gev[0];
-    size_t root_len = 1 + (xt < gi ? 0 : (size_t)((xt - gi) / ge));
     __m128i const xtv = _mm_set1_epi16((int16_t)dz_add_ofs(-xt));
 #else
-    size_t root_len = max_gap_len;
-    /* keep all; the head cell of each vector is above -xt, so no vector is X-dropped */
+    /* keep all; the head cell of each vector is not below -xt, so no vector is X-dropped */
     __m128i const xtv = _mm_setzero_si128();
 #endif
     size_t max_gap_vec_len = dz_roundup(root_len, L) / L;
