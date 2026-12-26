@@ -668,6 +668,29 @@ static void test_extend_long_ins(void) {
 	dz_destroy(dz);
 }
 
+/* gap opens of zero make the penalties linear; each gap base costs only the extension */
+static void test_extend_linear_gap(void) {
+	struct dz_s *dz = dz_init(dz_unittest_score_matrix, 0, 1);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTTGACCAAGCTTAC", "\x0\x1\x2\x3\x3\x2\x0\x1\x1\x0\x0\x2\x1\x3\x3\x0\x1", ""),
+#ifdef DZ_FULL_LENGTH_BONUS
+		0,
+#endif
+		17);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTTGCAAGGCTTAC", "\x0\x1\x2\x3\x3\x2\x1\x0\x0\x2\x2\x1\x3\x3\x0\x1", ""), 16, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 27);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 27);
+	assert(aln->match_count == 15 && aln->mismatch_count == 0 && aln->ins_count == 2 && aln->del_count == 1);
+
+	dz_destroy(dz);
+}
+
 /* 21 with the X-drop on each cell, 18 on each vector */
 static void test_extend_xdrop_cell(void) {
 	static int8_t const score_matrix[16] = {
@@ -1129,6 +1152,7 @@ int main(void)
 	test_extend_n();
 	test_extend_query_tail();
 	test_extend_long_ins();
+	test_extend_linear_gap();
 	test_extend_xdrop_cell();
 	test_extend_xdrop_ext_gap_open();
 	test_extend_xdrop_leading_drop();

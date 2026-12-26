@@ -1161,7 +1161,7 @@ struct dz_s *_dz(init_intl)(
     uint16_t del_open,
     uint16_t del_extend)
 {
-    dz_assert(gap_open > 0 && gap_extend > 0 && del_open > 0 && del_extend > 0);
+    dz_assert(gap_extend > 0 && del_extend > 0);
     dz_assert(gap_extend <= DZ_CELL_REBASE_MAX / 8);
     dz_assert(gap_open + 7 * gap_extend <= INT16_MAX);      /* the root column has at least eight cells */
     /* scores must fit in int8 with DZ_SCORE_OFS added */
