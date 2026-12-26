@@ -15,6 +15,7 @@
  *   DZ_NUCL_ASCII            ASCII nucleotides, ACGTUN in either case (default)
  *   DZ_NUCL_2BIT             2-bit nucleotides, 0 to 3, and N for 4 or more
  *   DZ_PROTEIN               residues indexed by their lower 5 bits, scored with a DZ_MAT_SIZE x DZ_MAT_SIZE matrix
+ *   DZ_MAT_SIZE              at most 32 (default); every residue index must be less than this
  *   DZ_QUAL_ADJ              base-quality-adjusted scores, ASCII only
  *   DZ_FULL_LENGTH_BONUS     bonus for reaching the end of the query
  *   DZ_N_AS_UNMATCHING_BASE  penalize N instead of scoring it zero
