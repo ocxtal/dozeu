@@ -1096,6 +1096,33 @@ static void test_extend_reverse_query(void) {
 
 	dz_destroy(dz);
 }
+
+/* the three X-drop modes give different alignments */
+static void test_extend_xdrop_cell_protein(void) {
+#if defined(DZ_EXACT_BLAST)
+	int32_t const score = 9;
+	char const *path = "\x04\x04\x02\x02\x02";
+#elif defined(DZ_SYMMETRIC_XDROP)
+	int32_t const score = 11;
+	char const *path = "\x03\x03\x02\x01\x02\x01\x01\x02";
+#else
+	int32_t const score = 20;
+	char const *path = "\x04\x04\x02\x02\x02\x04\x04\x01\x02\x02\x02\x02";
+#endif
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz, "QNMLQDIR", dz_ut_bonus_arg(0) 8);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 2);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, "MVQNMRFRQDIR", 12, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == score);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == score);
+	assert(strcmp((char const *)aln->path, path) == 0);
+
+	dz_destroy(dz);
+}
 #endif /* DZ_PROTEIN */
 
 #ifdef DZ_QUAL_ADJ
@@ -1176,6 +1203,50 @@ static void test_qual_adj_extend(void) {
 	assert(forefront != NULL && forefront->max == 16);
 
 	dz_destroy(dz);
+}
+
+/* the same as the plain API when all the matrices are the same; the scores depend on the X-drop mode */
+static void test_qual_adj_uniform_matrix(void) {
+	static int8_t const score_matrix[16] = {
+		4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4, -1, -1, -1, -1, 4
+	};
+	int8_t qual_matrix[DZ_QUAL_MATRIX_SIZE];
+	for(size_t i = 0; i < DZ_QUAL_MATRIX_SIZE; i++) { qual_matrix[i] = score_matrix[i % 16]; }
+
+	struct dz_s *dz = dz_init(score_matrix, 8, 1);
+	struct dz_s *qdz = dz_qual_adj_init(score_matrix, qual_matrix, 8, 1);
+
+	char const *query = "CGCGCCGTCCG";
+	uint8_t const qual[11] = { 0, 40, 10, 63, 20, 30, 2, 40, 40, 50, 1 };
+	struct dz_query_s const *q = dz_pack_query(dz, query, dz_ut_bonus_arg(0) 11);
+	struct dz_query_s const *qq = dz_qual_adj_pack_query(qdz, query, qual, dz_ut_bonus_arg(0) 11);
+
+	/*
+	 * GCGT---GGA---CCCGTCCG
+	 *     \       /
+	 *      ---T---
+	 */
+	char const *ref[4] = { "GCGT", "GGA", "T", "CCCGTCCG" };
+	size_t const prev[4] = { 0, 1, 1, 2 }, n_prev[4] = { 1, 1, 1, 2 };		/* in ff, which has the root at the head */
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 2), qaln_init = dz_align_init(qdz, 2);
+	struct dz_forefront_s const *ff[5] = { aln_init.root }, *qff[5] = { qaln_init.root };
+	for(size_t i = 0; i < 4; i++) {
+		int32_t const rlen = (int32_t)strlen(ref[i]);
+		ff[i + 1] = dz_extend(dz, q, &ff[prev[i]], n_prev[i], ref[i], rlen, (uint32_t)i, aln_init.xt);
+		qff[i + 1] = dz_qual_adj_extend(qdz, qq, &qff[prev[i]], n_prev[i], ref[i], rlen, (uint32_t)i, qaln_init.xt);
+		assert(ff[i + 1]->max == qff[i + 1]->max);
+	}
+
+	struct dz_alignment_s const *aln = dz_trace(dz, ff[4]), *qaln = dz_qual_adj_trace(qdz, qff[4]);
+	assert(aln != NULL && qaln != NULL && aln->score == qaln->score);
+	assert(strcmp((char const *)aln->path, (char const *)qaln->path) == 0);
+	assert(aln->span_length == 3 && qaln->span_length == 3);
+	for(size_t i = 0; i < 3; i++) {
+		assert(aln->span[i].id == qaln->span[i].id && aln->span[i].offset == qaln->span[i].offset);
+	}
+
+	dz_destroy(dz);
+	dz_destroy(qdz);
 }
 
 /* N is scored in the same way as without the qualities */
@@ -1346,12 +1417,14 @@ int main(void)
 
 #ifdef DZ_PROTEIN
 	test_extend_reverse_query();
+	test_extend_xdrop_cell_protein();
 #endif
 
 #ifdef DZ_QUAL_ADJ
 	test_qual_adj_null_input();
 	test_qual_adj_pack_query_lazy();
 	test_qual_adj_extend();
+	test_qual_adj_uniform_matrix();
 	test_qual_adj_n();
 	test_qual_adj_asym();
 	test_qual_adj_clone();
