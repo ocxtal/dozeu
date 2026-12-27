@@ -1161,7 +1161,7 @@ static void test_qual_adj_extend(void) {
 	dz_destroy(dz);
 }
 
-/* the scores are looked up one by one in a vector of mixed qualities */
+/* N is scored in the same way as without the qualities */
 static void test_qual_adj_n(void) {
 	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);

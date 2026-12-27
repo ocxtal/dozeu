@@ -848,54 +848,12 @@ void *dz_mem_stream_right_alloc(
 #define _base_idx_vector(_v)        ( _mm_min_epu8((_v), _mm_set1_epi8(4)) )
 #endif
 
-#ifdef DZ_QUAL_ADJ
-#define _init_rch(_query, _rt, _rrem) \
-    uint32_t rch = conv[_base_idx(_rt[-_rrem])]; \
-    uint8_t const *parr = (_query)->arr; \
-    uint8_t const *qarr = dz_quals(_query); \
-    __m128i const rv = _mm_set1_epi8((int8_t)rch);
-
-#define _calc_score_profile(_i) ({ \
-    /* load qual and query index values */ \
-    __m128i qxv = _mm_cvtepi8_epi16(_mm_loadl_epi64((__m128i const *)&qarr[(_i) * L])); \
-    __m128i sxv = _mm_or_si128(rv, _mm_loadl_epi64((__m128i const *)&parr[(_i) * L]));  /* note: left in 8-bit */ \
-    __m128i sc; \
-    if(_mm_movemask_epi8(_mm_cmpeq_epi8(qxv, _mm_alignr_epi8(qxv, qxv, 2))) == 0xffff) { \
-        /* we have uniform quality values, so we can pull from just one matrix */ \
-        int8_t const *qual_mat = dz_qual_matrix(self) + 32 * _mm_extract_epi16(qxv, 0); \
-        sc = _mm_cvtepi8_epi16(_dz_shuffle_score(qual_mat, sxv)); \
-    } else { \
-        /* combine the qual and sequence indexes */ \
-        __m128i xv = _mm_or_si128( \
-            _mm_slli_epi16(qxv, 5), \
-            _mm_and_si128(_mm_cvtepi8_epi16(sxv), _mm_set1_epi16(0x1f)) \
-        ); \
-        print_vector(xv); \
-        /* get the scores from the quality matrices (unvectorized, unfortunately) */ \
-        int8_t const *qual_mat = dz_qual_matrix(self); \
-        sc = _mm_setr_epi16( \
-            qual_mat[_mm_extract_epi16(xv, 0)], \
-            qual_mat[_mm_extract_epi16(xv, 1)], \
-            qual_mat[_mm_extract_epi16(xv, 2)], \
-            qual_mat[_mm_extract_epi16(xv, 3)], \
-            qual_mat[_mm_extract_epi16(xv, 4)], \
-            qual_mat[_mm_extract_epi16(xv, 5)], \
-            qual_mat[_mm_extract_epi16(xv, 6)], \
-            qual_mat[_mm_extract_epi16(xv, 7)] \
-        ); \
-        /* clear the padding */ \
-        __m128i const padv = _mm_set1_epi8(0x20); \
-        __m128i const pv = _mm_cvtepi8_epi16(_mm_cmpeq_epi8(_mm_and_si128(sxv, padv), padv)); \
-        sc = _mm_andnot_si128(pv, sc); \
-    } \
-    print_vector(sc); \
-    sc; \
-})
-#else
 #ifndef DZ_PROTEIN
 #define _init_rch(_query, _rt, _rrem) \
     uint32_t rch = conv[_base_idx(_rt[-_rrem])]; \
-    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (1 + (rch > rT ? 4 : rch))];
+    int8_t const *parr = (int8_t const *)&(_query)->arr[ \
+        (size_t)(_query)->arr_end * (_input_rows() + (rch > rT ? 4 : rch)) \
+    ];
 #else /* DZ_PROTEIN */
 #define _init_rch(_query, _rt, _rrem) \
     uint32_t rch = _rt[-_rrem] & 0x1f; \
@@ -908,7 +866,6 @@ void *dz_mem_stream_right_alloc(
     print_vector(sc); \
     sc; \
 })
-#endif
 
 #define _hmax_vector(_v) ({ \
     /* horizontal max by phminposuw on the complement */ \
@@ -1434,12 +1391,30 @@ void _dz(flush)(
     } \
 }
 
-/* score profile: a row of int8 scores per reference base, placed at arr_end */
+/* score profile: a row of int8 scores per reference base */
 #define DZ_PROF_ROWS                ( 5 )       /* A, C, G, T, N */
 
+#ifdef DZ_QUAL_ADJ
+#define _input_rows()               ( 2 )
+
 #define _build_profile(_q, _pack_size) { \
-    static uint8_t const prof_rch[8] = { rA, rC, rG, rT, rN, 0, 0, 0 }; \
-    uint8_t *prof = &(_q)->arr[(_pack_size)]; \
+    static uint8_t const prof_rch[DZ_PROF_ROWS] = { rA, rC, rG, rT, rN }; \
+    uint8_t *prof = &(_q)->arr[_input_rows() * (_pack_size)]; \
+    for(size_t i = 0; i < (_pack_size); i++) { \
+        int8_t const *qual_mat = dz_qual_matrix(self) + 32 * dz_quals(_q)[i]; \
+        uint8_t const qch = (_q)->arr[i]; \
+        for(size_t r = 0; r < DZ_PROF_ROWS; r++) { \
+            /* leave the padding at the minimum score */ \
+            prof[r * (_pack_size) + i] = qch == qS ? 0 : (uint8_t)qual_mat[(prof_rch[r] | qch) & 0x1f]; \
+        } \
+    } \
+}
+#else
+#define _input_rows()               ( 1 )
+
+#define _build_profile(_q, _pack_size) { \
+    static uint8_t const prof_rch[DZ_PROF_ROWS] = { rA, rC, rG, rT, rN }; \
+    uint8_t *prof = &(_q)->arr[_input_rows() * (_pack_size)]; \
     for(size_t r = 0; r < DZ_PROF_ROWS; r++) { \
         __m128i const bv = _mm_set1_epi8((int8_t)prof_rch[r]); \
         for(size_t i = 0; i < (_pack_size); i += sizeof(__m128i)) { \
@@ -1449,17 +1424,11 @@ void _dz(flush)(
         } \
     } \
 }
-
-/* the qualities or the score profile follows the bases */
-#ifdef DZ_QUAL_ADJ
-#define _tail_rows()                ( 1 )
-#else
-#define _tail_rows()                ( DZ_PROF_ROWS )
 #endif
 
 #define _init_query(_pack_size) ({ \
     struct dz_query_s *_q = (struct dz_query_s *)dz_mem_malloc( \
-        dz_mem(self), sizeof(struct dz_query_s) + (1 + _tail_rows()) * (_pack_size)); \
+        dz_mem(self), sizeof(struct dz_query_s) + (_input_rows() + DZ_PROF_ROWS) * (_pack_size)); \
     *_q = (struct dz_query_s){ \
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
         .arr_end = (uint32_t)(_pack_size), \
@@ -1514,9 +1483,7 @@ struct dz_query_s *_dz(pack_query_forward)(
 #endif
 
     debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
-#ifndef DZ_QUAL_ADJ
     _build_profile(q, pack_size);
-#endif
     return(q);
 }
 
@@ -1561,9 +1528,7 @@ struct dz_query_s *_dz(pack_query_reverse)(
 #endif
 
     debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
-#ifndef DZ_QUAL_ADJ
     _build_profile(q, pack_size);
-#endif
     return(q);
 }
 
@@ -2182,7 +2147,7 @@ _trace_head:;
 #undef _base_idx_vector
 #undef _pack_row
 #undef _build_profile
-#undef _tail_rows
+#undef _input_rows
 #undef _init_query
 #undef _lookup_score
 #undef _is_head
