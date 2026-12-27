@@ -15,10 +15,6 @@
 #  define _POSIX_C_SOURCE		200112L
 #endif
 
-#if defined(__darwin__) && !defined(_BSD_SOURCE)
-#  define _BSD_SOURCE
-#endif
-
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -31,7 +27,7 @@
 int main(void)
 {
 	/* init score matrix and memory arena */
-	int8_t const M = 2, X = -3, GI = 5, GE = 1;		/* match, mismatch, gap open, and gap extend; g(k) = GI + k + GE for k-length gap */
+	int8_t const M = 2, X = -3, GI = 5, GE = 1;		/* match, mismatch, gap open, and gap extend; g(k) = GI + k * GE for k-length gap */
 	int8_t const xdrop_threshold = 70, full_length_bonus = 10;
 	uint32_t max_gap_length = (xdrop_threshold - GI) / GE;
 	int8_t const score_matrix[16] = {
@@ -65,7 +61,7 @@ int main(void)
 	/* fill root: node 0 */
 	ff[0] = dz_extend(
 		dz, q,
-		&aln_init.root, 1,			/* struct dz_forefront_s const *ff[], uint64_t n_ffs; incoming forefront and degree; dz_root(dz) for root node */
+		&aln_init.root, 1,			/* struct dz_forefront_s const *ff[], uint64_t n_ffs; incoming forefront and degree */
 		"\x0\x1\x0\x1", 4, 0,		/* reference-side sequence, its length, and node id */
 		aln_init.xt					/* x-drop threshold */
 	);

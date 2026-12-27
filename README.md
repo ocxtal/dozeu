@@ -71,12 +71,14 @@ dz_destroy(dz);
 
 * The caller visits the nodes of the target graph in topological order and chooses the forefront to trace from.
 * Forefronts terminated by the X-drop (`dz_is_terminated`) cannot be passed to `dz_extend` or `dz_scan`.
+* `dz_gt(ff)` tells whether the node updated the max, and `dz_geq(ff)` whether a path to trace ends in the node.
+* `dz_calc_max_rpos` and `dz_calc_max_qpos` return the end position of the path without the traceback, as the remaining length of the target and the position in the query. `dz_calc_max_pos` returns them in the upper and the lower 32 bits.
 * `dz_trace` returns NULL if there is no positive-scoring path. Functions that return a pointer also return NULL on invalid input.
 * `dz_align_init` takes the longest gap to allow. The X-drop threshold `xt` is `gap_open + gap_extend * max_gap_len`.
 * The input arrays must stay valid until `dz_trace` returns.
 * Queries, forefronts, and alignments live in the context and are invalidated by `dz_flush`. `dz_trim` releases the memory retained after a flush.
 * `dz_pack_query_lazy*` build the query profile on demand. Use them for long queries whose extension may stop early. Unlike the query from `dz_pack_query*`, the query is not thread-safe.
-* `dz_scan` is `dz_extend` without the head gap penalty on the target side. Use it when the start position is unknown. Its forefronts cannot be passed to `dz_extend`.
+* `dz_scan` is `dz_extend` without the head gap penalty on the target side. Use it when the start position is unknown. Its forefronts cannot be passed to `dz_extend`. `DZ_N_AS_UNMATCHING_BASE` is not recommended with it.
 * A negative length makes `dz_pack_query` and `dz_extend` read the query or the target sequence backwards from the given end pointer, complemented for nucleotides.
 * `dz_asym_init` takes separate insertion and deletion penalties.
 * `dz_clone` creates an empty context with the same scoring parameters, also from the one created with `dz_qual_adj_init`.
@@ -98,6 +100,7 @@ Define these before including `dozeu.h`.
 | `DZ_EXACT_BLAST` | Tests the X-drop on each cell as BLAST's `Blast_SemiGappedAlign` does. By default it is tested on each vector of eight cells. |
 | `DZ_SYMMETRIC_XDROP` | Tests the X-drop on each cell, symmetrically between the query and the target. Cannot be combined with `DZ_EXACT_BLAST`. |
 | `DZ_CIGAR_OP` | Path characters for mismatch, match, insertion, and deletion, from the lowest byte. The default is `0x04030201`. |
+| `dz_cmp_max(x, y)` | Comparison that updates the max. The default is `(x) > (y)`, which takes the first one among ties. |
 | `dz_assert(expr)` | Checks preconditions. The default is the standard `assert`, so compile release builds with `-DNDEBUG` to remove the checks. |
 | `dz_die(...)` | Called with a printf-style message when memory allocation fails. Must not return. The default prints it and exits. |
 
