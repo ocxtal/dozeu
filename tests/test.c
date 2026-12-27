@@ -154,6 +154,28 @@ static int8_t const dz_unittest_score_matrix[DZ_MAT_SIZE * DZ_MAT_SIZE] = {
 #define DZ_UNITTEST_N_SCORE	0
 #endif
 
+#ifndef DZ_PROTEIN
+/* the sum of the scores along the path from the heads of query and ref; assumes uniform match and mismatch scores */
+static int32_t dz_ut_path_score(
+	uint8_t const *path, char const *query, uint8_t const *qual, char const *ref, int8_t const *score_matrix,
+	int32_t ins_open, int32_t ins_extend, int32_t del_open, int32_t del_extend)
+{
+	int32_t score = 0;
+	size_t q = 0, r = 0;
+	for(uint8_t prev = 0; *path != '\0'; prev = *path++) {
+		if(*path == 3) {
+			score -= (prev == 3 ? 0 : ins_open) + ins_extend; q++;
+		} else if(*path == 4) {
+			score -= (prev == 4 ? 0 : del_open) + del_extend; r++;
+		} else {
+			int8_t const *matrix = &score_matrix[qual == NULL ? 0 : qual[q] * 16];
+			score += query[q++] == ref[r++] ? matrix[0] : matrix[1];
+		}
+	}
+	return(score);
+}
+#endif
+
 static void test_init(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	assert(dz != NULL);
@@ -902,10 +924,18 @@ static void test_extend_max_gap_len(void) {
 	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, seq, 24, 1, aln_init.xt);
 	assert(forefront->max == 32 - (5 + 8));
 
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 32 - (5 + 8));
+	assert(aln->score == dz_ut_path_score(aln->path, &seq[8], NULL, seq, dz_unittest_score_matrix, 5, 1, 5, 1));
+
 #ifndef DZ_EXACT_BLAST		/* BLAST does not open an alignment with the longest insertion */
 	q = dz_pack_query(dz, seq, dz_ut_bonus_arg(0) 24);
 	forefront = dz_extend(dz, q, &aln_init.root, 1, &seq[8], 16, 1, aln_init.xt);
 	assert(forefront->max == 32 - (5 + 8));
+
+	aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 32 - (5 + 8));
+	assert(aln->score == dz_ut_path_score(aln->path, seq, NULL, &seq[8], dz_unittest_score_matrix, 5, 1, 5, 1));
 #endif
 
 	dz_destroy(dz);
@@ -919,18 +949,19 @@ static void test_extend_long_ins(void) {
 	struct dz_s *dz = dz_asym_init(score_matrix, 8, 1, 6, 2);
 	assert(dz != NULL);
 
-	struct dz_query_s const *q = dz_pack_query(dz,
-		dz_ut_sel("GCGATCCAGAGTCAGTAGAGCCGCGTGAAGCGTTTATCT",
-			"\x2\x1\x2\x0\x3\x1\x1\x0\x2\x0\x2\x3\x1\x0\x2\x3\x0\x2\x0\x2\x1\x1\x2\x1\x2\x3\x2\x0\x0\x2\x1\x2\x3\x3\x3\x0\x3\x1\x3", ""), dz_ut_bonus_arg(0) 39);
+	char const *query = dz_ut_sel("GCGATCCAGAGTCAGTAGAGCCGCGTGAAGCGTTTATCT",
+		"\x2\x1\x2\x0\x3\x1\x1\x0\x2\x0\x2\x3\x1\x0\x2\x3\x0\x2\x0\x2\x1\x1\x2\x1\x2\x3\x2\x0\x0\x2\x1\x2\x3\x3\x3\x0\x3\x1\x3", "");
+	char const *ref = dz_ut_sel("GCGATCCGACAGTCAGAGAGCCGCGTGAAGCGTTTATCT",
+		"\x2\x1\x2\x0\x3\x1\x1\x2\x0\x1\x0\x2\x3\x1\x0\x2\x0\x2\x0\x2\x1\x1\x2\x1\x2\x3\x2\x0\x0\x2\x1\x2\x3\x3\x3\x0\x3\x1\x3", "");
+	struct dz_query_s const *q = dz_pack_query(dz, query, dz_ut_bonus_arg(0) 39);
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, 4);
-	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
-		dz_ut_sel("GCGATCCGACAGTCAGAGAGCCGCGTGAAGCGTTTATCT",
-			"\x2\x1\x2\x0\x3\x1\x1\x2\x0\x1\x0\x2\x3\x1\x0\x2\x0\x2\x0\x2\x1\x1\x2\x1\x2\x3\x2\x0\x0\x2\x1\x2\x3\x3\x3\x0\x3\x1\x3", ""), 39, 1, aln_init.xt);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, ref, 39, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 21);
 
 	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
 	assert(aln != NULL && aln->score == 21);
 	assert(aln->ref_length == 39 && aln->query_length == 39);
+	assert(aln->score == dz_ut_path_score(aln->path, query, NULL, ref, score_matrix, 8, 1, 6, 2));
 
 	dz_destroy(dz);
 }
@@ -940,16 +971,17 @@ static void test_extend_linear_gap(void) {
 	struct dz_s *dz = dz_init(dz_unittest_score_matrix, 0, 1);
 	assert(dz != NULL);
 
-	struct dz_query_s const *q = dz_pack_query(dz,
-		dz_ut_sel("ACGTTGACCAAGCTTAC", "\x0\x1\x2\x3\x3\x2\x0\x1\x1\x0\x0\x2\x1\x3\x3\x0\x1", ""), dz_ut_bonus_arg(0) 17);
+	char const *query = dz_ut_sel("ACGTTGACCAAGCTTAC", "\x0\x1\x2\x3\x3\x2\x0\x1\x1\x0\x0\x2\x1\x3\x3\x0\x1", "");
+	char const *ref = dz_ut_sel("ACGTTGCAAGGCTTAC", "\x0\x1\x2\x3\x3\x2\x1\x0\x0\x2\x2\x1\x3\x3\x0\x1", "");
+	struct dz_query_s const *q = dz_pack_query(dz, query, dz_ut_bonus_arg(0) 17);
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
-	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
-		dz_ut_sel("ACGTTGCAAGGCTTAC", "\x0\x1\x2\x3\x3\x2\x1\x0\x0\x2\x2\x1\x3\x3\x0\x1", ""), 16, 1, aln_init.xt);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, ref, 16, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 27);
 
 	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
 	assert(aln != NULL && aln->score == 27);
 	assert(aln->match_count == 15 && aln->mismatch_count == 0 && aln->ins_count == 2 && aln->del_count == 1);
+	assert(aln->score == dz_ut_path_score(aln->path, query, NULL, ref, dz_unittest_score_matrix, 0, 1, 0, 1));
 
 	dz_destroy(dz);
 }
@@ -967,16 +999,17 @@ static void test_extend_xdrop_cell(void) {
 	struct dz_s *dz = dz_init(score_matrix, 8, 1);
 	assert(dz != NULL);
 
-	struct dz_query_s const *q = dz_pack_query(dz,
-		dz_ut_sel("CTGATAAGAG", "\x1\x3\x2\x0\x3\x0\x0\x2\x0\x2", ""), dz_ut_bonus_arg(0) 10);
+	char const *query = dz_ut_sel("CTGATAAGAG", "\x1\x3\x2\x0\x3\x0\x0\x2\x0\x2", "");
+	char const *ref = dz_ut_sel("CTGTTCATGAGAG", "\x1\x3\x2\x3\x3\x1\x0\x3\x2\x0\x2\x0\x2", "");
+	struct dz_query_s const *q = dz_pack_query(dz, query, dz_ut_bonus_arg(0) 10);
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, 2);
-	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
-		dz_ut_sel("CTGTTCATGAGAG", "\x1\x3\x2\x3\x3\x1\x0\x3\x2\x0\x2\x0\x2", ""), 13, 1, aln_init.xt);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, ref, 13, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == score);
 
 	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
 	assert(aln != NULL && aln->score == score);
 	assert(aln->ref_length == ref_length && aln->query_length == query_length);
+	assert(aln->score == dz_ut_path_score(aln->path, query, NULL, ref, score_matrix, 8, 1, 8, 1));
 
 	dz_destroy(dz);
 }
@@ -1050,19 +1083,21 @@ static void test_scan_leading_drop(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	assert(dz != NULL);
 
-	struct dz_query_s const *q = dz_pack_query(dz,
-		dz_ut_sel("GAGACCCCAAGGTTACGGCCATA", "\x2\x0\x2\x0\x1\x1\x1\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2\x2\x1\x1\x0\x3\x0", ""), dz_ut_bonus_arg(0) 23);
+	char const *query = dz_ut_sel("GAGACCCCAAGGTTACGGCCATA", "\x2\x0\x2\x0\x1\x1\x1\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2\x2\x1\x1\x0\x3\x0", "");
+	char const *ref = dz_ut_sel("GAGACCCCAAGGTTACG" "CAAGGTTACGGCCATA",
+		"\x2\x0\x2\x0\x1\x1\x1\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2" "\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2\x2\x1\x1\x0\x3\x0", "");
+	struct dz_query_s const *q = dz_pack_query(dz, query, dz_ut_bonus_arg(0) 23);
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
-	struct dz_forefront_s const *forefront = dz_scan(dz, q, &aln_init.root, 1,
-		dz_ut_sel("GAGACCCCAAGGTTACG", "\x2\x0\x2\x0\x1\x1\x1\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2", ""), 17, 1, aln_init.xt);
-	forefront = dz_scan(dz, q, &forefront, 1,
-		dz_ut_sel("CAAGGTTACGGCCATA", "\x1\x0\x0\x2\x2\x3\x3\x0\x1\x2\x2\x1\x1\x0\x3\x0", ""), 16, 2, aln_init.xt);
+	struct dz_forefront_s const *forefront = dz_scan(dz, q, &aln_init.root, 1, ref, 17, 1, aln_init.xt);
+	forefront = dz_scan(dz, q, &forefront, 1, &ref[17], 16, 2, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 31);
 
 	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
 	assert(aln != NULL && aln->score == 31);
 	assert(aln->ref_length == 18 && aln->query_length == 18);
 	assert(aln->match_count == 17 && aln->mismatch_count == 1);
+	assert(aln->score == dz_ut_path_score(
+		aln->path, query, NULL, &ref[33 - aln->rrem - 18], dz_unittest_score_matrix, 5, 1, 5, 1));
 
 	dz_destroy(dz);
 }
@@ -1101,9 +1136,17 @@ static void test_extend_xdrop_symmetric(void) {
 	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, b, 28, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 17);
 
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 17);
+	assert(aln->score == dz_ut_path_score(aln->path, a, NULL, b, dz_unittest_score_matrix, 5, 1, 5, 1));
+
 	q = dz_pack_query(dz, b, dz_ut_bonus_arg(0) 28);
 	forefront = dz_extend(dz, q, &aln_init.root, 1, a, 26, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 17);
+
+	aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == 17);
+	assert(aln->score == dz_ut_path_score(aln->path, b, NULL, a, dz_unittest_score_matrix, 5, 1, 5, 1));
 
 	dz_destroy(dz);
 }
@@ -1328,17 +1371,21 @@ static void test_qual_adj_asym(void) {
 
 	uint8_t const qual[13] = { 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40 };
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
-	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, "ACGTTGTCAAGGC", qual, dz_ut_bonus_arg(0) 13);
-	struct dz_forefront_s const *forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, "ACGTTGCAAGGC", 12, 1, aln_init.xt);
+	char const *ref = "ACGTTGCAAGGC", *query = "ACGTTGTCAAGGC";
+	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, query, qual, dz_ut_bonus_arg(0) 13);
+	struct dz_forefront_s const *forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, ref, 12, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 18);
 	struct dz_alignment_s const *aln = dz_qual_adj_trace(dz, forefront);
 	assert(aln != NULL && aln->ins_count == 1 && aln->del_count == 0);
+	assert(aln->score == dz_ut_path_score(aln->path, query, qual, ref, dz_unittest_qual_matrix, 5, 1, 3, 1));
 
-	q = dz_qual_adj_pack_query(dz, "ACGTTCAAGGC", qual, dz_ut_bonus_arg(0) 11);
-	forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, "ACGTTGCAAGGC", 12, 2, aln_init.xt);
+	query = "ACGTTCAAGGC";
+	q = dz_qual_adj_pack_query(dz, query, qual, dz_ut_bonus_arg(0) 11);
+	forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, ref, 12, 2, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 18);
 	aln = dz_qual_adj_trace(dz, forefront);
 	assert(aln != NULL && aln->ins_count == 0 && aln->del_count == 1);
+	assert(aln->score == dz_ut_path_score(aln->path, query, qual, ref, dz_unittest_qual_matrix, 5, 1, 3, 1));
 
 	dz_destroy(dz);
 }
@@ -1383,14 +1430,16 @@ static void test_qual_adj_scan(void) {
 	assert(dz != NULL);
 
 	uint8_t const qual[10] = { 40, 40, 10, 40, 10, 40, 40, 40, 40, 40 };
-	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, "ACGTACGTAC", qual, dz_ut_bonus_arg(0) 10);
+	char const *query = "ACGTACGTAC", *ref = "TTTTTACGTTCGTAC";
+	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, query, qual, dz_ut_bonus_arg(0) 10);
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
-	struct dz_forefront_s const *forefront = dz_qual_adj_scan(dz, q, &aln_init.root, 1, "TTTTTACGTTCGTAC", 15, 1, aln_init.xt);
+	struct dz_forefront_s const *forefront = dz_qual_adj_scan(dz, q, &aln_init.root, 1, ref, 15, 1, aln_init.xt);
 	assert(forefront != NULL && forefront->max == 16);
 
 	struct dz_alignment_s const *aln = dz_qual_adj_trace(dz, forefront);
 	assert(aln != NULL && aln->score == 16);
 	assert(aln->ref_length == 10 && aln->query_length == 10);
+	assert(aln->score == dz_ut_path_score(aln->path, query, qual, &ref[5], dz_unittest_qual_matrix, 5, 1, 5, 1));
 
 	dz_destroy(dz);
 }
