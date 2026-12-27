@@ -541,7 +541,7 @@ void dz_mem_stream_reserve(
     debug("Reserve %zu bytes for stream", size);
     mem->stack.reservation_remaining = size;
     /* We cheat and just use a whole block as a run. */
-    if(dz_likely(dz_mem_stack_rem(mem) < size)) { dz_mem_add_stack(mem, size); }
+    if(dz_unlikely(dz_mem_stack_rem(mem) < size)) { dz_mem_add_stack(mem, size); }
     return;
 }
 
