@@ -341,7 +341,7 @@ enum dz_alphabet {
 
 #define dz_qual_adj_pair_score(_self, _q, _r, _i) ( \
     dz_qual_matrix(_self)[ \
-        (((uint32_t)dz_quals(_q)[(_i)]) << 5) | ((uint32_t)(_r)) | ((uint32_t)((_q)->arr[(_i)] & 0x1f)) \
+        (((uint32_t)dz_quals(_q)[(_i)]) << 5) | (((uint32_t)(_r) | (uint32_t)(_q)->arr[(_i)]) & 0x1f) \
     ] - DZ_SCORE_OFS \
 )
 
