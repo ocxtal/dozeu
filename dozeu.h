@@ -1438,6 +1438,7 @@ void _dz(fill_profile)(
     dz_debug("fill profile, [%zu, %zu), stride(%zu)", begin, end, stride);
 
 #if defined(DZ_PROTEIN)
+    for(size_t i = begin; i < end; i++) { dz_assert(q->arr[i] < DZ_MAT_SIZE); }
     for(size_t r = 0; r < _prof_rows(); r++, prof += stride) {
         int8_t const *conv = &self->protein_matrix[r * DZ_MAT_SIZE];
         __m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);
