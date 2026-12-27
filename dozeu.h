@@ -172,13 +172,17 @@ extern "C" {
 
 dz_static_assert(dz_add_ofs(DZ_CELL_MIN) == 0);     /* the vector shifts fill in the minimum */
 
-/* query; preconverted query sequence; blen = roundup(qlen, L) / L; array must have 16-byte-length margin at the tail */
+/*
+ * query; blen = roundup(qlen + 1, L) / L
+ * arr has rows of arr_end bytes: bases, qualities (DZ_QUAL_ADJ), and score profile for each reference base
+ */
 struct dz_query_s {
     uint32_t blen;
     uint32_t arr_end;
     char const *q;
     uint32_t qlen;
     int32_t bonus;
+    uint32_t prof_end;
     uint8_t arr[] __attribute__(( aligned(16) ));
 };
 typedef struct dz_query_s dz_query_t;
@@ -352,11 +356,13 @@ enum dz_alphabet {
 #define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->arr[(_i)]) == ((uint32_t)(_r)<<2) )
 
 #else /* DZ_PROTEIN */
+enum dz_alphabet { qN = 0, qS = 0 };        /* row 0 and the padding; overwritten in the profile */
+
 #define dz_pair_score(_self, _q, _r, _i) ( \
-    DZ_SCORE_OFS - (int8_t)((_q)->arr[(size_t)(_r) * (_q)->blen * L + (_i)]) \
+    DZ_SCORE_OFS - (int8_t)((_q)->arr[(size_t)(_q)->arr_end * (1 + (_r)) + (_i)]) \
 )
 
-#define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->q[(_i) - 1] & 0x1f) == (uint32_t)(_r) )
+#define dz_pair_eq(_self, _q, _r, _i)       ( (uint32_t)((_q)->arr[(_i)]) == (uint32_t)(_r) )
 #endif
 
 /* aligned and margined malloc and free */
@@ -859,7 +865,7 @@ void *dz_mem_stream_right_alloc(
 #define _init_rch(_query, _rt, _rrem) \
     uint32_t rch = _rt[-_rrem] & 0x1f; \
     dz_assert(rch < DZ_MAT_SIZE); \
-    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)rch * (_query)->blen * L];
+    int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (_input_rows() + rch)];
 #endif
 
 #define _calc_score_profile(_i) ({ \
@@ -1360,8 +1366,9 @@ void _dz(flush)(
  * packed sequence object is allocated inside the context so freed by dz_flush.
  * The packers return NULL if the query (or the qualities) is NULL and qlen is not zero.
  * The query and the qualities must stay valid until dz_trace returns.
+ *
+ * dz_extend and dz_scan fill the score profile of a lazy query on demand, so it must not be shared between threads.
  */
-#ifndef DZ_PROTEIN
 
 /* _vec and _cell are evaluated at i, and shifted by one to make room for a base */
 #define _pack_row(_dst, _ofs, _head, _vec, _cell, _pad) { \
@@ -1380,57 +1387,102 @@ void _dz(flush)(
     } \
 }
 
-/* score profile: a row of int8 scores per reference base */
-#define DZ_PROF_ROWS                ( 5 )       /* A, C, G, T, N */
-
 #ifdef DZ_QUAL_ADJ
 #define _input_rows()               ( 2 )
-
-#define _build_profile(_q, _pack_size) { \
-    static uint8_t const prof_rch[DZ_PROF_ROWS] = { rA, rC, rG, rT, rN }; \
-    uint8_t *prof = &(_q)->arr[_input_rows() * (_pack_size)]; \
-    for(size_t i = 0; i < (_pack_size); i++) { \
-        int8_t const *qual_mat = dz_qual_matrix(self) + 32 * dz_quals(_q)[i]; \
-        uint8_t const qch = (_q)->arr[i]; \
-        for(size_t r = 0; r < DZ_PROF_ROWS; r++) { \
-            /* leave the padding at the minimum score */ \
-            prof[r * (_pack_size) + i] = qch == qS ? 0xff : (uint8_t)qual_mat[(prof_rch[r] | qch) & 0x1f]; \
-        } \
-    } \
-}
 #else
 #define _input_rows()               ( 1 )
-
-#define _build_profile(_q, _pack_size) { \
-    static uint8_t const prof_rch[DZ_PROF_ROWS] = { rA, rC, rG, rT, rN }; \
-    uint8_t *prof = &(_q)->arr[_input_rows() * (_pack_size)]; \
-    for(size_t r = 0; r < DZ_PROF_ROWS; r++) { \
-        __m128i const bv = _mm_set1_epi8((int8_t)prof_rch[r]); \
-        for(size_t i = 0; i < (_pack_size); i += sizeof(__m128i)) { \
-            __m128i const qv = _mm_load_si128((__m128i const *)&(_q)->arr[i]); \
-            __m128i const sv = _dz_shuffle_score(self->matrix, _mm_or_si128(bv, qv)); \
-            _mm_store_si128((__m128i *)&prof[r * (_pack_size) + i], sv); \
-        } \
-    } \
-}
+#endif
+#ifdef DZ_PROTEIN
+#define _prof_rows()                ( DZ_MAT_SIZE )
+#else
+#define _prof_rows()                ( 5 )       /* A, C, G, T, N */
 #endif
 
 #define _init_query(_pack_size) ({ \
     struct dz_query_s *_q = (struct dz_query_s *)dz_mem_malloc( \
-        dz_mem(self), sizeof(struct dz_query_s) + (_input_rows() + DZ_PROF_ROWS) * (_pack_size)); \
+        dz_mem(self), sizeof(struct dz_query_s) + (_input_rows() + _prof_rows()) * (_pack_size)); \
     *_q = (struct dz_query_s){ \
         .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
         .arr_end = (uint32_t)(_pack_size), \
         .q = query, \
         .qlen = (uint32_t)qlen, \
-        .bonus = 0 \
+        .bonus = 0, \
+        .prof_end = 0 \
     }; \
     _set_bonus(_q); \
     _q; \
 })
 
+#define DZ_PROF_CHUNK               ( 128 )     /* in cells; multiple of 16 */
+
 static __dz_vectorize
-struct dz_query_s *_dz(pack_query_forward)(
+void _dz(fill_profile)(
+    struct dz_s const *self,
+    struct dz_query_s *q,
+    size_t len)
+{
+    size_t const stride = q->arr_end, begin = q->prof_end;
+    size_t const end = dz_min2(dz_roundup(len, (size_t)DZ_PROF_CHUNK), stride);
+    uint8_t *prof = &q->arr[_input_rows() * stride];
+    debug("fill profile, [%zu, %zu), stride(%zu)", begin, end, stride);
+
+#if defined(DZ_PROTEIN)
+    for(size_t r = 0; r < _prof_rows(); r++, prof += stride) {
+        int8_t const *conv = &self->protein_matrix[r * DZ_MAT_SIZE];
+        __m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);
+        __m128i const hcv = _mm_loadu_si128((__m128i const *)&conv[16]);
+        for(size_t i = begin; i < end; i += sizeof(__m128i)) {
+            __m128i const qv = _mm_load_si128((__m128i const *)&q->arr[i]);
+            __m128i const lv = _mm_shuffle_epi8(lcv, qv), hv = _mm_shuffle_epi8(hcv, qv);
+            _mm_store_si128((__m128i *)&prof[i], _mm_blendv_epi8(lv, hv, _mm_slli_epi32(qv, 3)));
+        }
+        if(begin == 0) { prof[0] = DZ_SCORE_OFS; }      /* row 0; zero score, used by dz_scan */
+        /* set the padding to the minimum score */
+        for(size_t i = dz_max2(begin, (size_t)q->qlen + 1); i < end; i++) { prof[i] = 0xff; }
+    }
+#else
+    static uint8_t const prof_rch[_prof_rows()] = { rA, rC, rG, rT, rN };
+#ifdef DZ_QUAL_ADJ
+    for(size_t i = begin; i < end; i++) {
+        int8_t const *qual_mat = dz_qual_matrix(self) + 32 * dz_quals(q)[i];
+        uint8_t const qch = q->arr[i];
+        for(size_t r = 0; r < _prof_rows(); r++) {
+            /* leave the padding at the minimum score */
+            prof[r * stride + i] = qch == qS ? 0xff : (uint8_t)qual_mat[(prof_rch[r] | qch) & 0x1f];
+        }
+    }
+#else
+    for(size_t r = 0; r < _prof_rows(); r++, prof += stride) {
+        __m128i const bv = _mm_set1_epi8((int8_t)prof_rch[r]);
+        for(size_t i = begin; i < end; i += sizeof(__m128i)) {
+            __m128i const qv = _mm_load_si128((__m128i const *)&q->arr[i]);
+            _mm_store_si128((__m128i *)&prof[i], _dz_shuffle_score(self->matrix, _mm_or_si128(bv, qv)));
+        }
+    }
+#endif
+#endif
+    q->prof_end = (uint32_t)end;
+    return;
+}
+
+/* the DP reads up to the vector just below the band; the const can be cast off as the packers allocate the query */
+#define _reserve_profile(_query, _epos) { \
+    size_t const prof_len = dz_min2((size_t)(_epos) + 1, (size_t)(_query)->blen) * L; \
+    if(dz_unlikely((_query)->prof_end < prof_len)) { \
+        _dz(fill_profile)(self, (struct dz_query_s *)(_query), prof_len); \
+    } \
+}
+
+#ifndef DZ_PROTEIN
+#define _conv_base(_c)              ( conv[_base_idx(_c)] )
+#define _conv_base_vector(_v)       ( _mm_shuffle_epi8(cv, _base_idx_vector(_v)) )
+#else
+#define _conv_base(_c)              ( (uint8_t)(_c) & 0x1f )
+#define _conv_base_vector(_v)       ( _mm_and_si128((_v), _mm_set1_epi8(0x1f)) )
+#endif
+
+static __dz_vectorize
+struct dz_query_s *_dz(pack_query_lazy_forward)(
     struct dz_s *self,
     char const *query,
     _qual_arg(uint8_t const *qual)
@@ -1442,6 +1494,7 @@ struct dz_query_s *_dz(pack_query_forward)(
     size_t pack_size = dz_roundup(qlen + 1, sizeof(__m128i));
     struct dz_query_s *q = _init_query(pack_size);
 
+#ifndef DZ_PROTEIN
     /*
      * ASCII to 2-bit conversion table (shifted by two bits to be used as the upper (row) shuffle index)
      * @ABC_DEFG_HIJK_LMNO
@@ -1455,10 +1508,11 @@ struct dz_query_s *_dz(pack_query_forward)(
 #endif
     };
     __m128i const cv = _mm_load_si128((__m128i const *)conv);
+#endif
     _pack_row(q->arr, 0,
         _mm_set1_epi8((int8_t)qN),
-        _mm_shuffle_epi8(cv, _base_idx_vector(_load_forward(query))),
-        conv[_base_idx(query[i])],
+        _conv_base_vector(_load_forward(query)),
+        _conv_base(query[i]),
         qS
     );
 #ifdef DZ_QUAL_ADJ
@@ -1472,12 +1526,11 @@ struct dz_query_s *_dz(pack_query_forward)(
 #endif
 
     debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
-    _build_profile(q, pack_size);
     return(q);
 }
 
 static __dz_vectorize
-struct dz_query_s *_dz(pack_query_reverse)(
+struct dz_query_s *_dz(pack_query_lazy_reverse)(
     struct dz_s *self,
     char const *query,
     _qual_arg(uint8_t const *qual)
@@ -1489,6 +1542,7 @@ struct dz_query_s *_dz(pack_query_reverse)(
     size_t pack_size = dz_roundup(qlen + 1, sizeof(__m128i));
     struct dz_query_s *q = _init_query(pack_size);
 
+#ifndef DZ_PROTEIN
     static uint8_t const conv[16] __attribute__(( aligned(16) )) = {
 #ifdef DZ_NUCL_ASCII
         0, qT, 0, qG, qA, qA, 0, qC, 0, 0, 0, 0, 0, 0, qN, 0
@@ -1496,14 +1550,16 @@ struct dz_query_s *_dz(pack_query_reverse)(
         qT, qG, qC, qA, qN
 #endif
     };
+    __m128i const cv = _mm_load_si128((__m128i const *)conv);
+#endif
     static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
         15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
     };
-    __m128i const cv = _mm_load_si128((__m128i const *)conv), rv = _mm_load_si128((__m128i const *)rev);
+    __m128i const rv = _mm_load_si128((__m128i const *)rev);
     _pack_row(q->arr, 0,
         _mm_set1_epi8((int8_t)qN),
-        _mm_shuffle_epi8(_mm_shuffle_epi8(cv, _base_idx_vector(_load_reverse(query))), rv),
-        conv[_base_idx(query[qlen - 1 - i])],
+        _mm_shuffle_epi8(_conv_base_vector(_load_reverse(query)), rv),
+        _conv_base(query[qlen - 1 - i]),
         qS
     );
 #ifdef DZ_QUAL_ADJ
@@ -1517,116 +1573,58 @@ struct dz_query_s *_dz(pack_query_reverse)(
 #endif
 
     debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
-    _build_profile(q, pack_size);
-    return(q);
-}
-
-#else /* DZ_PROTEIN */
-
-#define _pack_row(_dst, _head, _vec, _cell, _pad) { \
-    __m128i pv = (_head); \
-    for(size_t i = 0; i < dz_rounddown(qlen, sizeof(__m128i)); i += sizeof(__m128i)) { \
-        __m128i const tv = (_vec); \
-        _mm_storeu_si128((__m128i *)&(_dst)[i], _mm_alignr_epi8(tv, pv, 15)); \
-        pv = tv; \
-    } \
-    (_dst)[dz_rounddown(qlen, sizeof(__m128i))] = (int8_t)_mm_extract_epi8(pv, 15); \
-    for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) { (_dst)[i + 1] = (_cell); } \
-    for(size_t i = qlen + 1; i < dz_roundup(qlen + 1, L); i++) { (_dst)[i] = (_pad); } \
-}
-
-#define _init_query() ({ \
-    struct dz_query_s *_q = (struct dz_query_s *)dz_mem_malloc(dz_mem(self), \
-        sizeof(struct dz_query_s) + DZ_MAT_SIZE * dz_roundup(qlen + 1, L) + sizeof(__m128i)); \
-    *_q = (struct dz_query_s){ \
-        .blen = (uint32_t)(qlen == 0 ? 0 : dz_roundup(qlen + 1, L) / L), \
-        .arr_end = 0, \
-        .q = query, \
-        .qlen = (uint32_t)qlen, \
-        .bonus = 0 \
-    }; \
-    _set_bonus(_q); \
-    _q; \
-})
-
-#define _lookup_score(_qv) ({ \
-    __m128i const qv = (_qv); \
-    __m128i const iv = _mm_and_si128(qv, fv); \
-    __m128i lv = _mm_shuffle_epi8(lcv, iv), hv = _mm_shuffle_epi8(hcv, iv); \
-    _mm_blendv_epi8(lv, hv, _mm_slli_epi32(qv, 3)); \
-})
-
-static __dz_vectorize
-struct dz_query_s *dz_pack_query_forward(
-    struct dz_s *self,
-    char const *query,
-    _bonus_arg(int8_t full_length_bonus)
-    size_t qlen)
-{
-    if(!_has_query()) { return(NULL); }
-    size_t const L = sizeof(__m128i) / sizeof(uint16_t);
-    struct dz_query_s *q = _init_query();
-
-    for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
-        size_t const clen = dz_roundup(qlen + 1, L);
-        int8_t *a = (int8_t *)&q->arr[j * clen];
-        a[0] = DZ_SCORE_OFS;        /* row 0; zero score, used by dz_scan */
-
-        int8_t const *conv = &self->protein_matrix[j * DZ_MAT_SIZE];
-        __m128i const fv = _mm_set1_epi8(0x0f);
-        __m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);
-        __m128i const hcv = _mm_loadu_si128((__m128i const *)&conv[16]);
-        _pack_row(a,
-            _mm_set1_epi8(DZ_SCORE_OFS),
-            _lookup_score(_load_forward(query)),
-            conv[(uint8_t)query[i] & 0x1f],
-            -1
-        );
-    }
-    debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
     return(q);
 }
 
 static __dz_vectorize
-struct dz_query_s *dz_pack_query_reverse(
+struct dz_query_s *_dz(pack_query_lazy)(
     struct dz_s *self,
     char const *query,
+    _qual_arg(uint8_t const *qual)
+    _bonus_arg(int8_t full_length_bonus)
+    int64_t qlen)
+{
+    if(!_has_query()) { return(NULL); }     /* before the offset is added */
+    if(qlen >= 0) {
+        return(_dz(pack_query_lazy_forward)(
+            self, query, _qual_arg(qual) _bonus_arg(full_length_bonus) (size_t)qlen
+        ));
+    } else {
+        return(_dz(pack_query_lazy_reverse)(
+            self, &query[qlen], _qual_arg(&qual[qlen]) _bonus_arg(full_length_bonus) (size_t)-qlen
+        ));
+    }
+}
+
+static __dz_vectorize
+struct dz_query_s *_dz(pack_query_forward)(
+    struct dz_s *self,
+    char const *query,
+    _qual_arg(uint8_t const *qual)
     _bonus_arg(int8_t full_length_bonus)
     size_t qlen)
 {
-    if(!_has_query()) { return(NULL); }
-    size_t const L = sizeof(__m128i) / sizeof(uint16_t);
-    struct dz_query_s *q = _init_query();
-
-    /* dz_pair_eq reads q->q in the packed order */
-    char *rq = (char *)dz_mem_malloc(dz_mem(self), qlen);
-    for(size_t i = 0; i < qlen; i++) { rq[i] = query[qlen - 1 - i]; }
-    q->q = rq;
-
-    static uint8_t const rev[16] __attribute__(( aligned(16) )) = {
-        15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0
-    };
-    for(size_t j = 0; j < DZ_MAT_SIZE; j++) {
-        size_t const clen = dz_roundup(qlen + 1, L);
-        int8_t *a = (int8_t *)&q->arr[j * clen];
-        a[0] = DZ_SCORE_OFS;        /* row 0; zero score, used by dz_scan */
-
-        int8_t const *conv = &self->protein_matrix[j * DZ_MAT_SIZE];
-        __m128i const fv = _mm_set1_epi8(0x0f);
-        __m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);
-        __m128i const hcv = _mm_loadu_si128((__m128i const *)&conv[16]);
-        __m128i const rv = _mm_load_si128((__m128i const *)rev);
-        _pack_row(a,
-            _mm_set1_epi8(DZ_SCORE_OFS),
-            _lookup_score(_mm_shuffle_epi8(_load_reverse(query), rv)),
-            conv[(uint8_t)query[qlen - 1 - i] & 0x1f],
-            -1
-        );
-    }
-    debug("qlen(%zu), q(%.*s)", qlen, (int)qlen, query);
+    struct dz_query_s *q = _dz(pack_query_lazy_forward)(
+        self, query, _qual_arg(qual) _bonus_arg(full_length_bonus) qlen
+    );
+    if(q != NULL) { _dz(fill_profile)(self, q, q->arr_end); }
     return(q);
 }
-#endif
+
+static __dz_vectorize
+struct dz_query_s *_dz(pack_query_reverse)(
+    struct dz_s *self,
+    char const *query,
+    _qual_arg(uint8_t const *qual)
+    _bonus_arg(int8_t full_length_bonus)
+    size_t qlen)
+{
+    struct dz_query_s *q = _dz(pack_query_lazy_reverse)(
+        self, query, _qual_arg(qual) _bonus_arg(full_length_bonus) qlen
+    );
+    if(q != NULL) { _dz(fill_profile)(self, q, q->arr_end); }
+    return(q);
+}
 
 static __dz_vectorize
 struct dz_query_s *_dz(pack_query)(
@@ -1636,16 +1634,11 @@ struct dz_query_s *_dz(pack_query)(
     _bonus_arg(int8_t full_length_bonus)
     int64_t qlen)
 {
-    if(!_has_query()) { return(NULL); }     /* before the offset is added */
-    if(qlen >= 0) {
-        return(_dz(pack_query_forward)(
-            self, query, _qual_arg(qual) _bonus_arg(full_length_bonus) (size_t)qlen
-        ));
-    } else {
-        return(_dz(pack_query_reverse)(
-            self, &query[qlen], _qual_arg(&qual[qlen]) _bonus_arg(full_length_bonus) (size_t)-qlen
-        ));
-    }
+    struct dz_query_s *q = _dz(pack_query_lazy)(
+        self, query, _qual_arg(qual) _bonus_arg(full_length_bonus) qlen
+    );
+    if(q != NULL) { _dz(fill_profile)(self, q, q->arr_end); }
+    return(q);
 }
 
 static __dz_vectorize
@@ -1764,6 +1757,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     /* the extension below the band decreases by gev per row until it falls below max - xt */
     size_t const max_ext = 1 + (xt + DZ_SCORE_OFS) / (L * self->gev[0]);
     int32_t const rebase_max = DZ_CELL_REBASE_MAX - (int32_t)(L * self->gev[0]);    /* gevr is added to the cells */
+    _reserve_profile(query, w.r.epos);
     while(rrem != 0 && w.r.spos < w.r.epos) {
         _init_rch(query, rt, rrem);
         /* rebase the scores before they overflow; not for dz_scan whose head score is absolute */
@@ -1799,6 +1793,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
                 _store_vector(&cdp[w.r.epos]);
                 _store_tmax(&cdp[w.r.epos], t);
                 w.r.epos++;
+                _reserve_profile(query, w.r.epos);
                 _extend_xdrop();
             } while(w.r.epos < ext_end);
         }
@@ -2135,10 +2130,12 @@ _trace_head:;
 #undef _base_idx
 #undef _base_idx_vector
 #undef _pack_row
-#undef _build_profile
+#undef _conv_base
+#undef _conv_base_vector
+#undef _reserve_profile
+#undef _prof_rows
 #undef _input_rows
 #undef _init_query
-#undef _lookup_score
 #undef _is_head
 #undef _dp
 #undef _vector_idx

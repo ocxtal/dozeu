@@ -75,6 +75,7 @@ dz_destroy(dz);
 * `dz_align_init` takes the longest gap to allow. The X-drop threshold `xt` is `gap_open + gap_extend * max_gap_len`.
 * The input arrays must stay valid until `dz_trace` returns.
 * Queries, forefronts, and alignments live in the context and are invalidated by `dz_flush`. `dz_trim` releases the memory retained after a flush.
+* `dz_pack_query_lazy*` build the query profile on demand. Use them for long queries whose extension may stop early. Unlike the query from `dz_pack_query*`, the query is not thread-safe.
 * `dz_scan` is `dz_extend` without the head gap penalty on the target side. Use it when the start position is unknown. Its forefronts cannot be passed to `dz_extend`.
 * A negative length makes `dz_pack_query` and `dz_extend` read the query or the target sequence backwards from the given end pointer, complemented for nucleotides.
 * `dz_asym_init` takes separate insertion and deletion penalties.
