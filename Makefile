@@ -12,10 +12,11 @@ FLAGS.2bit = -DDZ_NUCL_2BIT
 FLAGS.protein = -DDZ_PROTEIN -DDZ_MAT_SIZE=32
 FLAGS.exact = -DDZ_EXACT_BLAST
 FLAGS.sym = -DDZ_SYMMETRIC_XDROP
+FLAGS.nmis = -DDZ_N_AS_UNMATCHING_BASE
 
 ALPHABETS = ascii 2bit protein
 EXAMPLES = $(ALPHABETS:%=$(BUILD)/example.%)
-TESTS = $(foreach a,$(ALPHABETS:%=test.%) $(ALPHABETS:%=test_cc.%),$(BUILD)/$(a) $(BUILD)/$(a).exact $(BUILD)/$(a).sym)
+TESTS = $(foreach a,$(ALPHABETS:%=test.%) $(ALPHABETS:%=test_cc.%),$(BUILD)/$(a) $(BUILD)/$(a).exact $(BUILD)/$(a).sym) $(BUILD)/test.ascii.nmis $(BUILD)/test.2bit.nmis
 
 all: $(EXAMPLES)
 

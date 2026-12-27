@@ -612,7 +612,12 @@ static void test_extend_merge_long(void) {
 }
 
 #ifndef DZ_PROTEIN
-/* N scores zero against any base */
+#ifdef DZ_N_AS_UNMATCHING_BASE
+#define DZ_UNITTEST_N_SCORE	(-3)
+#else
+#define DZ_UNITTEST_N_SCORE	0
+#endif
+
 static void test_extend_n(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	assert(dz != NULL);
@@ -626,10 +631,10 @@ static void test_extend_n(void) {
 	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
 	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
 		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", ""), 10, 1, aln_init.xt);
-	assert(forefront != NULL && forefront->max == 18);
+	assert(forefront != NULL && forefront->max == 18 + DZ_UNITTEST_N_SCORE);
 
 	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
-	assert(aln != NULL && aln->score == 18);
+	assert(aln != NULL && aln->score == 18 + DZ_UNITTEST_N_SCORE);
 	assert(aln->ref_length == 10 && aln->query_length == 10 && aln->path_length == 10);
 	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x01\x02\x02\x02\x02\x02") == 0);
 	assert(aln->match_count == 9 && aln->mismatch_count == 1 && aln->ins_count == 0 && aln->del_count == 0);
@@ -642,10 +647,10 @@ static void test_extend_n(void) {
 		10);
 	forefront = dz_extend(dz, q, &aln_init.root, 1,
 		dz_ut_sel("ACGTNCGTAC", "\x0\x1\x2\x3\x4\x1\x2\x3\x0\x1", ""), 10, 2, aln_init.xt);
-	assert(forefront != NULL && forefront->max == 18);
+	assert(forefront != NULL && forefront->max == 18 + DZ_UNITTEST_N_SCORE);
 
 	aln = dz_trace(dz, forefront);
-	assert(aln != NULL && aln->score == 18);
+	assert(aln != NULL && aln->score == 18 + DZ_UNITTEST_N_SCORE);
 	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x01\x02\x02\x02\x02\x02") == 0);
 
 	dz_destroy(dz);
@@ -1138,6 +1143,24 @@ static void test_qual_adj_extend(void) {
 	dz_destroy(dz);
 }
 
+/* the scores are looked up one by one in a vector of mixed qualities */
+static void test_qual_adj_n(void) {
+	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	uint8_t const qual[10] = { 40, 40, 10, 40, 40, 40, 40, 40, 40, 40 };
+	char const *seq[2] = { "ACGTACGTAC", "ACGTNCGTAC" };
+
+	for(size_t i = 0; i < 2; i++) {
+		struct dz_query_s const *q = dz_qual_adj_pack_query(dz, seq[i], qual, 0, 10);
+		struct dz_forefront_s const *forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1, seq[1 - i], 10, 1, aln_init.xt);
+		assert(forefront != NULL && forefront->max == 17 + DZ_UNITTEST_N_SCORE);
+
+		struct dz_alignment_s const *aln = dz_qual_adj_trace(dz, forefront);
+		assert(aln != NULL && strcmp((char const *)aln->path, "\x02\x02\x02\x02\x01\x02\x02\x02\x02\x02") == 0);
+	}
+	dz_destroy(dz);
+}
+
 /* the insertion and the deletion are penalized separately */
 static void test_qual_adj_asym(void) {
 	struct dz_s *dz = dz_qual_adj_asym_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1, 3, 1);
@@ -1249,19 +1272,22 @@ int main(void)
 	test_gt_rebase();
 	test_null_input();
 	test_trace_head_ins();
+#ifndef DZ_N_AS_UNMATCHING_BASE		/* not recommended with dz_scan */
 	test_scan();
 #ifndef DZ_PROTEIN
 	test_scan_query_end();
-#endif
-	test_extend_bonus();
-#ifndef DZ_PROTEIN
 	test_scan_leading_drop();
 #endif
+#endif
+	test_extend_bonus();
 #ifdef DZ_QUAL_ADJ
 	test_qual_adj_null_input();
 	test_qual_adj_extend();
+	test_qual_adj_n();
 	test_qual_adj_asym();
+#ifndef DZ_N_AS_UNMATCHING_BASE
 	test_qual_adj_scan();
+#endif
 	test_qual_adj_bonus();
 #endif
 	return(0);
