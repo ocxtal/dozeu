@@ -1074,6 +1074,28 @@ static void test_scan_query_end(void) {
 }
 #endif
 
+#if defined(DZ_SYMMETRIC_XDROP) && !defined(DZ_PROTEIN)
+/* the max is that of the cells left by the X-drop, even if a dropped one is higher within the node */
+static void test_scan_xdrop_symmetric(void) {
+	static int8_t const score_matrix[16] = {
+		4, -4, -4, -4, -4, 4, -4, -4, -4, -4, 4, -4, -4, -4, -4, 4
+	};
+	struct dz_s *dz = dz_init(score_matrix, 0, 1);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("TAAGAGACTG", "\x3\x0\x0\x2\x0\x2\x0\x1\x3\x2", ""), 0, 10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 1);
+	struct dz_forefront_s const *forefront = dz_scan(dz, q, &aln_init.root, 1,
+		dz_ut_sel("GAGAC", "\x2\x0\x2\x0\x1", ""), 5, 1, aln_init.xt);
+	forefront = dz_scan(dz, q, &forefront, 1, dz_ut_sel("T", "\x3", ""), 1, 2, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 4);
+	assert(dz_calc_max_qpos(forefront) == 1);
+
+	dz_destroy(dz);
+}
+#endif
+
 #ifdef DZ_PROTEIN
 /* the reverse-packed query (negative length) aligns as the forward one */
 static void test_extend_reverse_query(void) {
@@ -1296,6 +1318,9 @@ int main(void)
 #ifndef DZ_PROTEIN
 	test_scan_query_end();
 	test_scan_leading_drop();
+#ifdef DZ_SYMMETRIC_XDROP
+	test_scan_xdrop_symmetric();
+#endif
 #endif
 #endif
 	test_extend_bonus();

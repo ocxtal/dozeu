@@ -1005,8 +1005,9 @@ void *dz_mem_stream_right_alloc(
 }
 
 #define _column_max() ({ \
-    /* dz_scan takes the max for each node, which may be less than t */ \
+    /* dz_scan takes the max for each node, which may be less than t; maxv may have the dropped cells then */ \
     if(dz_unlikely(_xinc < dz_rm_ofs(_mm_extract_epi16(tmaxv, 0)))) { \
+        maxv = minv; \
         for(size_t p = w.r.spos; p < w.r.epos; p++) { maxv = _mm_max_epu16(maxv, _mm_load_si128(&cdp[p].s)); } \
     } \
     _hmax_vector(maxv); \
