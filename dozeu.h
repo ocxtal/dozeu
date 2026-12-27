@@ -1270,6 +1270,26 @@ struct dz_alignment_init_s dz_align_init(
 }
 
 /*
+ * Create an empty context with the same scoring parameters, also from the one created with dz_qual_adj_init.
+ * The source may be in use by another thread.
+ */
+static __dz_vectorize
+struct dz_s *dz_clone(
+    struct dz_s const *self)
+{
+    if(self == NULL) { return(NULL); }
+    /* constant and position-independent up to dz_flush_top */
+    struct dz_mem_s const *src = (struct dz_mem_s const *)self - 1;
+    size_t const size = (size_t)(src->stack.dz_flush_top - (uint8_t const *)self);
+
+    struct dz_mem_s *mem = dz_mem_init(size);
+    struct dz_s *dst = (struct dz_s *)dz_mem_malloc(mem, size);
+    memcpy(dst, self, size);
+    mem->stack.dz_flush_top = mem->stack.top;
+    return(dst);
+}
+
+/*
  * Destroy a dz_s object when you are done with it.
  */
 static __dz_vectorize

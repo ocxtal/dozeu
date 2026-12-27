@@ -155,6 +155,35 @@ static void test_init(void) {
 
 
 
+static void test_clone(void) {
+	assert(dz_clone(NULL) == NULL);
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_s *src = dz;
+	int32_t max = 0;
+	for(size_t i = 0; i < 4; i++) {
+		struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, (int64_t)dz_unittest_query_length);
+		struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+		struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+			dz_unittest_query, (int32_t)dz_unittest_query_length, 1, aln_init.xt);
+		if(i == 0) { max = forefront->max; }
+		assert(max > 0 && forefront->max == max);
+		struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+		assert(aln != NULL && aln->match_count == dz_unittest_query_length);
+
+		if(i == 0) {
+			dz = dz_clone(src);
+			assert(dz != NULL && dz != src);
+			dz_destroy(src);
+		} else {
+			dz_flush(dz);
+		}
+	}
+	dz_destroy(dz);
+}
+
+
 static void test_pack_query(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	assert(dz != NULL);
@@ -1307,6 +1336,40 @@ static void test_qual_adj_asym(void) {
 	dz_destroy(dz);
 }
 
+static void test_qual_adj_clone(void) {
+	static int8_t qual_matrix[DZ_QUAL_MATRIX_SIZE];
+	for(int32_t i = 0; i < DZ_QUAL_MATRIX_SIZE; i++) {
+		qual_matrix[i] = (int8_t)(i % 16 % 5 == 0 ? 1 + i / 256 : -1 - i / 256);
+	}
+	uint8_t *qual = (uint8_t *)malloc(dz_unittest_query_length);
+	for(size_t i = 0; i < dz_unittest_query_length; i++) { qual[i] = (uint8_t)(i * 7 % 64); }
+	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, qual_matrix, 5, 1);
+	assert(dz != NULL);
+
+	struct dz_s *src = dz;
+	int32_t max = 0;
+	for(size_t i = 0; i < 4; i++) {
+		struct dz_query_s const *q = dz_qual_adj_pack_query(dz, dz_unittest_query, qual, 0, (int64_t)dz_unittest_query_length);
+		struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+		struct dz_forefront_s const *forefront = dz_qual_adj_extend(dz, q, &aln_init.root, 1,
+			dz_unittest_query, (int32_t)dz_unittest_query_length, 1, aln_init.xt);
+		if(i == 0) { max = forefront->max; }
+		assert(max > 0 && forefront->max == max);
+		struct dz_alignment_s const *aln = dz_qual_adj_trace(dz, forefront);
+		assert(aln != NULL && aln->match_count == dz_unittest_query_length);
+
+		if(i == 0) {
+			dz = dz_clone(src);
+			assert(dz != NULL && dz != src);
+			dz_destroy(src);
+		} else {
+			dz_qual_adj_flush(dz);
+		}
+	}
+	dz_destroy(dz);
+	free(qual);
+}
+
 /* dz_qual_adj_scan skips the head of the reference */
 static void test_qual_adj_scan(void) {
 	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
@@ -1352,6 +1415,7 @@ int main(void)
 	test_malloc();
 	test_mem();
 	test_init();
+	test_clone();
 	test_pack_query();
 	test_pack_query_lazy();
 	test_extend_base();
@@ -1412,6 +1476,7 @@ int main(void)
 	test_qual_adj_scan();
 #endif
 	test_qual_adj_bonus();
+	test_qual_adj_clone();
 #endif
 	return(0);
 }
