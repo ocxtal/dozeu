@@ -17,7 +17,7 @@ FLAGS.nmis = -DDZ_N_AS_UNMATCHING_BASE
 
 ALPHABETS = ascii 2bit protein
 EXAMPLES = $(ALPHABETS:%=$(BUILD)/example.%)
-TESTS = $(foreach a,$(ALPHABETS:%=test.%) $(ALPHABETS:%=test_cc.%) test.ascii.nmis test.2bit.nmis,$(BUILD)/$(a) $(BUILD)/$(a).exact $(BUILD)/$(a).sym)
+TESTS = $(foreach a,$(ALPHABETS:%=test.%) $(ALPHABETS:%=test_cc.%) test.ascii.nmis test.2bit.nmis,$(BUILD)/$(a) $(BUILD)/$(a).exact $(BUILD)/$(a).sym) $(BUILD)/test_qual_adj $(BUILD)/test_mat_size
 BONUS_TESTS = $(patsubst %,%.bonus,$(filter $(BUILD)/test.%,$(TESTS)))
 
 all: $(EXAMPLES)
@@ -30,6 +30,9 @@ $(BUILD)/test.%: tests/test.c | $(BUILD)
 
 $(BUILD)/test_cc.%: tests/test.cc | $(BUILD)
 	$(CXX) $(CPPFLAGS) $(foreach w,$(subst ., ,$*),$(FLAGS.$(w))) $(CXXFLAGS) -MMD -MP -MT $@ -MF $@.d -o $@ $<
+
+$(BUILD)/test_%: tests/%.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -MT $@ -MF $@.d -o $@ $<
 
 $(BUILD):
 	mkdir -p $@
