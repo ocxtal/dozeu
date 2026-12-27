@@ -17,7 +17,7 @@ FLAGS.nmis = -DDZ_N_AS_UNMATCHING_BASE
 
 ALPHABETS = ascii 2bit protein
 EXAMPLES = $(ALPHABETS:%=$(BUILD)/example.%)
-TESTS = $(foreach a,$(ALPHABETS:%=test.%) $(ALPHABETS:%=test_cc.%),$(BUILD)/$(a) $(BUILD)/$(a).exact $(BUILD)/$(a).sym) $(BUILD)/test.ascii.nmis $(BUILD)/test.2bit.nmis
+TESTS = $(foreach a,$(ALPHABETS:%=test.%) $(ALPHABETS:%=test_cc.%) test.ascii.nmis test.2bit.nmis,$(BUILD)/$(a) $(BUILD)/$(a).exact $(BUILD)/$(a).sym)
 BONUS_TESTS = $(patsubst %,%.bonus,$(filter $(BUILD)/test.%,$(TESTS)))
 
 all: $(EXAMPLES)
