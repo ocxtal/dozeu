@@ -501,6 +501,60 @@ static void test_trace_head_ins(void) {
 	dz_destroy(dz);
 }
 
+/* the deletion starts in a node and ends in the next one, where two nodes are merged */
+static void test_trace_del_merge(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTACGTAC", "\x0\x1\x2\x3\x0\x1\x2\x3\x0\x1", "MATLVQTGKA"), dz_ut_bonus_arg(0) 10);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefronts[4] = { NULL };
+
+	/*
+	 * ACGTA---G---GCGTAC
+	 *      \     /
+	 *       -GG-
+	 */
+	forefronts[0] = dz_extend(dz, q, &aln_init.root, 1, dz_ut_sel("ACGTA", "\x0\x1\x2\x3\x0", "MATLV"), 5, 1, aln_init.xt);
+	forefronts[1] = dz_extend(dz, q, &forefronts[0], 1, dz_ut_sel("G", "\x2", "W"), 1, 2, aln_init.xt);
+	forefronts[2] = dz_extend(dz, q, &forefronts[0], 1, dz_ut_sel("GG", "\x2\x2", "WW"), 2, 3, aln_init.xt);
+	forefronts[3] = dz_extend(dz, q, &forefronts[1], 2, dz_ut_sel("GCGTAC", "\x2\x1\x2\x3\x0\x1", "WQTGKA"), 6, 4, aln_init.xt);
+	assert(forefronts[3] != NULL && forefronts[3]->max == dz_ut_sel(13, 13, 40));
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefronts[3]);
+	assert(aln != NULL && aln->score == dz_ut_sel(13, 13, 40));
+	assert(strcmp((char const *)aln->path, "\x02\x02\x02\x02\x02\x04\x04\x02\x02\x02\x02\x02") == 0);
+	assert(aln->span_length == 3);
+	assert(aln->span[0].id == 1 && aln->span[0].offset == 0);
+	assert(aln->span[1].id == 2 && aln->span[1].offset == 5);
+	assert(aln->span[2].id == 4 && aln->span[2].offset == 6 && aln->span[3].offset == 12);
+
+	dz_destroy(dz);
+}
+
+/* the query and the reference are read backwards with the negative lengths, beyond the first vector */
+static void test_extend_reverse_long(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	int32_t const len = 40;
+	char const *seq = dz_unittest_query;
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_query_s const *fw = dz_pack_query(dz, seq, dz_ut_bonus_arg(0) len);
+	struct dz_query_s const *rv = dz_pack_query(dz, &seq[len], dz_ut_bonus_arg(0) -len);
+	struct dz_forefront_s const *forward = dz_extend(dz, fw, &aln_init.root, 1, seq, len, 1, aln_init.xt);
+	struct dz_forefront_s const *reverse = dz_extend(dz, rv, &aln_init.root, 1, &seq[len], -len, 2, aln_init.xt);
+	assert(forward != NULL && reverse != NULL && reverse->max == forward->max);
+
+	struct dz_alignment_s const *aln = dz_trace(dz, reverse);
+	assert(aln != NULL && aln->score == forward->max);
+	assert(aln->ref_length == 40 && aln->query_length == 40 && aln->path_length == 40);
+	assert(aln->match_count == 40);
+
+	dz_destroy(dz);
+}
+
 /* the scores exceed the 16-bit cell range within a node */
 static void test_extend_long(void) {
 	size_t const len = 20000;
@@ -1379,6 +1433,8 @@ int main(void)
 	test_flush_trim();
 	test_null_input();
 	test_trace_head_ins();
+	test_trace_del_merge();
+	test_extend_reverse_long();
 	test_extend_long();
 	test_extend_merge_long();
 	test_extend_short_query();
