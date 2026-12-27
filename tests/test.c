@@ -506,6 +506,24 @@ static void test_gt_rebase(void) {
 	free(ref);
 }
 
+static void test_flush_trim(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	struct dz_mem_block_s const *blk = &dz_mem(dz)->blk;
+	dz_mem_malloc(dz_mem(dz), 2 * DZ_MEM_INIT_SIZE);
+
+	dz_flush(dz);
+	assert(blk->next != NULL);
+	dz_trim(dz, blk->size);
+	assert(blk->next == NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, 2);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1, dz_unittest_query, 2, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == dz_ut_sel(4, 4, 9));
+
+	dz_destroy(dz);
+}
+
 static void test_null_input(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
 	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, dz_unittest_query_length);
@@ -1270,6 +1288,7 @@ int main(void)
 	test_calc_max_pos();
 	test_is_terminated();
 	test_gt_rebase();
+	test_flush_trim();
 	test_null_input();
 	test_trace_head_ins();
 #ifndef DZ_N_AS_UNMATCHING_BASE		/* not recommended with dz_scan */
