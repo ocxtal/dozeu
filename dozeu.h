@@ -899,6 +899,7 @@ void *dz_mem_stream_right_alloc(
 #else /* DZ_PROTEIN */
 #define _init_rch(_query, _rt, _rrem) \
     uint32_t rch = _rt[-_rrem] & 0x1f; \
+    dz_assert(rch < DZ_MAT_SIZE); \
     int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)rch * (_query)->blen * L];
 #endif
 
@@ -1053,6 +1054,7 @@ void *dz_mem_stream_right_alloc(
 }
 
 #define _trim_band() { \
+    dz_assert(w.r.spos >= w.r.epos || !dz_is_all_zero(cdp[w.r.spos].s));    /* keeps w.r.epos - 2 in the band */ \
     /* the last vector must have the max over all the columns in t */ \
     while(w.r.spos < w.r.epos && dz_is_all_zero(cdp[w.r.epos - 1].s) && _has_max(w.r.epos - 2)) { w.r.epos--; } \
 }
@@ -1338,6 +1340,7 @@ void dz_trim(
     struct dz_s *self,
     size_t max_bytes)
 {
+    dz_assert(dz_mem(self)->stack.top == dz_mem(self)->stack.dz_flush_top);
     struct dz_mem_block_s *keep_block = &(dz_mem(self)->blk);
     size_t bytes_found = 0;
     while(keep_block != NULL) {
@@ -1704,6 +1707,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
     if(query == NULL || forefronts == NULL || n_forefronts == 0 || (ref == NULL && rlen != 0)) { return(NULL); }
     for(size_t i = 0; i < n_forefronts; i++) {
         if(forefronts[i] == NULL) { return(NULL); }
+        dz_assert(!dz_is_terminated(forefronts[i]));
     }
     if(rlen == 0 && n_forefronts == 1) { return(forefronts[0]); }   /* no need to merge incoming vectors */
 
@@ -1765,6 +1769,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
         }
         max_xinc -= w.max;
         w.r.epos = dz_min2(w.r.epos, query->blen);
+        dz_assert(w.r.spos <= w.r.epos);        /* the forefronts must be of the same query */
         debug("start extension [%u, %u), inc(%d), max(%d), stack(%p, %p), rlen(%d)",
             w.r.spos, w.r.epos, max_inc, w.max,
             dz_mem(self)->stack.top, dz_mem(self)->stack.end, rlen);
@@ -1849,6 +1854,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
         int32_t inc = _column_max();
         /* in dz_scan, the cells past the query end may exceed the max of the node */
         if(init_s == 0 && w.r.epos == query->blen && dz_cmp_max(inc, _xinc)) { inc = _column_max_in_query(cap, query); }
+        dz_assert(init_s != 0 || inc <= rebase_max);
 #ifdef DZ_FULL_LENGTH_BONUS
         max_xinc = dz_max2(max_xinc, inc);
         inc = _max_with_bonus(inc, cap, query);
@@ -1961,7 +1967,8 @@ uint64_t dz_calc_max_pos(
     int32_t prev_score = _s(_l, cap, idx) + dz_chead(pcap)->max; \
     size_t n_forefronts = dz_chead(pcap)->n_forefronts; \
     debug("merging vector, %s(%d), n_forefronts(%zu)", #_l, prev_score, n_forefronts); \
-    for(size_t i = 0; i < n_forefronts; i++) { \
+    size_t i; \
+    for(i = 0; i < n_forefronts; i++) { \
         struct dz_forefront_s const *ff = forefront_arr[(int64_t)i - (int64_t)n_forefronts]; \
         pcap = dz_ccap(ff); \
         debug("i(%zu), %s(%d, %d), max(%d), inc(%d), [%u, %u)", \
@@ -1979,6 +1986,7 @@ uint64_t dz_calc_max_pos(
             break; \
         } \
     } \
+    dz_assert(i < n_forefronts); \
 }
 
 /* updates cap, pcap, span and ref_length */
@@ -2066,6 +2074,7 @@ struct dz_alignment_s *_dz(trace)(
                 && score != (uint16_t)(_s(s, cap, idx - 1) - self->gev[0] - self->giv[0])) {
                 _push_op(2);
                 score = _s(f, cap, idx - 1); idx--;
+                dz_assert(idx > 0);         /* a gap opens at the top cell at the latest */
                 _debug_trace(I);
             }
             _push_op(2);
