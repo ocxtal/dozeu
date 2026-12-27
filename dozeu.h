@@ -18,7 +18,7 @@
  *   DZ_MAT_SIZE              at most 32 (default); every residue index must be less than this
  *   DZ_QUAL_ADJ              base-quality-adjusted scores, ASCII only
  *   DZ_FULL_LENGTH_BONUS     bonus for reaching the end of the query
- *   DZ_N_AS_UNMATCHING_BASE  penalize N instead of scoring it zero
+ *   DZ_N_AS_UNMATCHING_BASE  penalize N instead of scoring it zero; assumes a uniform mismatch score
  *   DZ_EXACT_BLAST           X-drop on each cell as in BLAST
  *   DZ_SYMMETRIC_XDROP       X-drop on each cell, symmetric between the query and the reference
  *   DZ_CIGAR_OP              path characters for X, =, I and D from the lowest byte, 0x04030201 by default

@@ -94,7 +94,7 @@ Define these before including `dozeu.h`.
 | `DZ_PROTEIN` | Residues index a 32 x 32 matrix by their lower 5 bits, so ASCII letters work as they are. |
 | `DZ_FULL_LENGTH_BONUS` | Adds a bonus argument to the query packers, awarded when the query end is reached. |
 | `DZ_QUAL_ADJ` | Renames the API to `dz_qual_adj_*`, which takes 64 additional score matrices, one for each base quality, and the qualities of the query. ASCII only. |
-| `DZ_N_AS_UNMATCHING_BASE` | Scores N as a mismatch. |
+| `DZ_N_AS_UNMATCHING_BASE` | Scores N as a mismatch. Assumes a uniform mismatch score. |
 | `DZ_EXACT_BLAST` | Tests the X-drop on each cell as BLAST's `Blast_SemiGappedAlign` does. By default it is tested on each vector of eight cells. |
 | `DZ_SYMMETRIC_XDROP` | Tests the X-drop on each cell, symmetrically between the query and the target. Cannot be combined with `DZ_EXACT_BLAST`. |
 | `DZ_CIGAR_OP` | Path characters for mismatch, match, insertion, and deletion, from the lowest byte. The default is `0x04030201`. |
