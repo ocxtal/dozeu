@@ -1158,12 +1158,6 @@ struct dz_s *_dz(init_intl)(
     /* precompute the end-cap, which will always live next to the dz_s in this mem block */
     _init_cap(0, 0xff, NULL, 0);
 
-    /*
-     * Save the stack top so we can tell if we flushed correctly.
-     * This isn't quite sufficient to just reconstruct by restoring stored state; we also need curr to go to the
-     * right block.
-     * TODO: Just store curr and recreate top/end from it and the known allocation size?
-     */
     dz_mem(self)->stack.dz_flush_top = dz_mem(self)->stack.top;
     return(self);
 }
@@ -1293,10 +1287,19 @@ void dz_destroy(
     return;
 }
 
+static __dz_vectorize
+void dz_flush(
+    struct dz_s *self)
+{
+    dz_mem_flush(dz_mem(self));     /* back to the first block, which always has the context */
+    dz_mem(self)->stack.top = dz_mem(self)->stack.dz_flush_top;
+    return;
+}
+
 /*
  * Limit the bytes of memory retained by a dz_s object to under the given limit.
  * Limit must be greater than the memory required for the initialized, empty state.
- * Can only be called after dz_flush/dz_qual_adj_flush.
+ * Can only be called after dz_flush.
  */
 static __dz_vectorize
 void dz_trim(
@@ -1325,35 +1328,16 @@ void dz_trim(
 
 #endif /* DZ_INCLUDE_ONCE */
 
+#ifdef DZ_QUAL_ADJ
+/* for compatibility */
 static __dz_vectorize
-void _dz(flush)(
+void dz_qual_adj_flush(
     struct dz_s *self)
 {
-    /* point the mem back at the initial block */
-    dz_mem_flush(dz_mem(self));
-
-    /* Re-make the initial allocation, which will re-use any additional memory block it needed. */
-    size_t self_and_matrix_size = _calc_context_size();
-    size_t cap_size = _calc_next_size(0, 0, 0);
-    dz_mem_stream_reserve(dz_mem(self), self_and_matrix_size + cap_size);
-
-    struct dz_s *new_self = (struct dz_s *)dz_mem_stream_alloc(dz_mem(self), self_and_matrix_size);
-    dz_assert(new_self == self);
-    dz_unused(new_self);
-    /*
-     * Re-allocate the head cap (with no forefronts and no writing).
-     * TODO: Must match the behavior of _init_cap
-     */
-    dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s));
-
-    /*
-     * Now all the stack fields should be right, in particular stack.curr and
-     * stack.end, which are now in the block we had to go to to fit all this,
-     * if DZ_MEM_INIT_SIZE was too small.
-     */
-    dz_assert(dz_mem(self)->stack.top == dz_mem(self)->stack.dz_flush_top);
+    dz_flush(self);
     return;
 }
+#endif
 
 #ifdef DZ_FULL_LENGTH_BONUS
 #define _set_bonus(_q) { \

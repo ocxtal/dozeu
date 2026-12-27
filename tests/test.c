@@ -1370,7 +1370,7 @@ static void test_qual_adj_clone(void) {
 			assert(dz != NULL && dz != src);
 			dz_destroy(src);
 		} else {
-			dz_qual_adj_flush(dz);
+			dz_flush(dz);
 		}
 	}
 	dz_destroy(dz);
