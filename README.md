@@ -78,6 +78,7 @@ dz_destroy(dz);
 * `dz_scan` is `dz_extend` without the head gap penalty on the target side. Use it when the start position is unknown. Its forefronts cannot be passed to `dz_extend`.
 * A negative length makes `dz_pack_query` and `dz_extend` read the query or the target sequence backwards from the given end pointer, complemented for nucleotides.
 * `dz_asym_init` takes separate insertion and deletion penalties.
+* `dz_clone` creates an empty context with the same scoring parameters, also from the one created with `dz_qual_adj_init`.
 
 See `examples/ascii.c`, `examples/2bit.c`, and `examples/protein.c` for complete programs.
 
