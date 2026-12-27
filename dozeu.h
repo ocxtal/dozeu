@@ -60,6 +60,7 @@ extern "C" {
 #include <stdint.h>
 #include <inttypes.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #if !defined(DZ_PROTEIN) && !defined(DZ_NUCL_ASCII) && !defined(DZ_NUCL_2BIT)
@@ -118,7 +119,6 @@ extern "C" {
 }
 
 #ifdef DEBUG
-#  include <stdio.h>
 #  define debug(...)                { dz_print_error(__VA_ARGS__, ""); }
 #else
 #  define debug(...)                ;
