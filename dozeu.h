@@ -126,8 +126,9 @@ extern "C" {
 
 #define __dz_maybe_unused           __attribute__(( unused ))
 
-/* inlining (FIXME: add appropriate __force_inline flag) */
+/* inlining */
 #define __dz_force_inline           inline
+#define __dz_always_inline          inline __attribute__((always_inline))
 #ifdef __cplusplus
 #  define dz_unused(x)
 #else
@@ -709,7 +710,8 @@ extern char const _dz(options)[1
     struct dz_forefront_s const **dst = (struct dz_forefront_s const **)dz_mem_stream_right_alloc( \
         dz_mem(self), (_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i)); \
     struct dz_forefront_s const **src = (_forefronts); \
-    for(size_t i = 0; i < (_n_forefronts); i++) { dst[i] = src[i]; } \
+    /* hide i to keep the compiler from replacing the loop with a memcpy call, which spills the vectors for a few items */ \
+    for(size_t i = 0; i < (_n_forefronts); i++) { dst[i] = src[i]; __asm__("" : "+r"(i)); } \
     /* push head-cap info */ \
     struct dz_head_s *_head = (struct dz_head_s *)dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s)); \
     _head->max = (_max); \
@@ -1654,7 +1656,7 @@ struct dz_query_s *_dz(pack_query)(
     return(q);
 }
 
-static __dz_maybe_unused
+static __dz_always_inline
 struct dz_forefront_s const *_dz(extend_intl)(
     struct dz_s *self,
     struct dz_query_s const *query,
