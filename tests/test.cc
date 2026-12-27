@@ -1,9 +1,12 @@
-#undef NDEBUG
 #include "dozeu.h"
 #ifdef DZ_NUCL_ASCII
 #  define DZ_QUAL_ADJ
 #  include "dozeu.h"
 #endif
+
+/* after dozeu.h, to enable only the assert() in tests regardless of the build flags */
+#undef NDEBUG
+#include <assert.h>
 
 int main()
 {
