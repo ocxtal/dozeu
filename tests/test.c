@@ -473,6 +473,11 @@ static void test_null_input(void) {
 	assert(dz_extend(dz, q, ff, 2, ref, 1, 1, aln_init.xt) == NULL);
 	assert(dz_extend(dz, q, ff, 1, NULL, 1, 1, aln_init.xt) == NULL);
 
+	/* the reference can be NULL if rlen is zero */
+	ff[1] = aln_init.root;
+	assert(dz_extend(dz, q, ff, 1, NULL, 0, 1, aln_init.xt) != NULL);
+	assert(dz_extend(dz, q, ff, 2, NULL, 0, 1, aln_init.xt) != NULL);
+
 	assert(dz_trace(dz, NULL) == NULL);
 
 	dz_destroy(dz);
