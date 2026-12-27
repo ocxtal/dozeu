@@ -32,7 +32,7 @@ $(BUILD):
 	mkdir -p $@
 
 test: $(TESTS) $(EXAMPLES)
-	@for t in $^; do echo $$t; ./$$t || exit 1; done
+	@for t in $^; do echo $$t; $$t || exit 1; done
 
 clean:
 	rm -rf $(BUILD)
