@@ -1575,7 +1575,7 @@ struct dz_query_s *_dz(pack_query_reverse)(
     } \
     (_dst)[dz_rounddown(qlen, sizeof(__m128i))] = (int8_t)_mm_extract_epi8(pv, 15); \
     for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) { (_dst)[i + 1] = (_cell); } \
-    for(size_t i = qlen; i < dz_roundup(qlen + 1, L); i++) { (_dst)[i + 1] = (_pad); } \
+    for(size_t i = qlen + 1; i < dz_roundup(qlen + 1, L); i++) { (_dst)[i] = (_pad); } \
 }
 
 #define _init_query() ({ \
