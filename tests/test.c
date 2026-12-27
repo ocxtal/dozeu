@@ -170,6 +170,32 @@ static void test_pack_query(void) {
 }
 
 
+/* a lazy query gives the same alignments as an ordinary one, without filling the entire profile in advance */
+static void test_pack_query_lazy(void) {
+	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
+	assert(dz != NULL);
+
+	size_t const len = dz_unittest_query_length;
+	struct dz_query_s const *q = dz_pack_query(dz, dz_unittest_query, 0, (int64_t)len);
+	struct dz_query_s const *l = dz_pack_query_lazy(dz, dz_unittest_query, 0, (int64_t)len);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+
+	struct dz_forefront_s const *f = aln_init.root, *g = aln_init.root;
+	for(size_t i = 0; i < len; i += 8) {
+		int32_t const rlen = (int32_t)dz_min2(len - i, 8);
+		f = dz_extend(dz, q, &f, 1, &dz_unittest_query[i], rlen, (uint32_t)i, aln_init.xt);
+		g = dz_extend(dz, l, &g, 1, &dz_unittest_query[i], rlen, (uint32_t)i, aln_init.xt);
+		assert(g->max == f->max);
+
+		struct dz_alignment_s const *a = dz_trace(dz, f), *b = dz_trace(dz, g);
+		assert(a != NULL && b != NULL && strcmp((char const *)a->path, (char const *)b->path) == 0);
+		if(i == 0) { assert(l->prof_end < l->arr_end); }
+	}
+	assert(g->mcap != NULL && dz_calc_max_qpos(g) == len);
+	dz_destroy(dz);
+}
+
+
 /* short, exact matching sequences */
 static void test_extend_base(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
@@ -534,6 +560,7 @@ static void test_null_input(void) {
 	assert(dz_pack_query_forward(dz, NULL, 0, 3) == NULL);
 	assert(dz_pack_query_reverse(dz, NULL, 0, 3) == NULL);
 	assert(dz_pack_query(dz, NULL, 0, -3) == NULL);
+	assert(dz_pack_query_lazy(dz, NULL, 0, 3) == NULL);
 
 	assert(dz_extend(dz, NULL, ff, 1, ref, 1, 1, aln_init.xt) == NULL);
 	assert(dz_extend(dz, q, NULL, 1, ref, 1, 1, aln_init.xt) == NULL);
@@ -1146,6 +1173,37 @@ static int8_t const dz_unittest_qual_matrix[DZ_QUAL_MATRIX_SIZE] = {
 	[40 * 16] = 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2, -3, -3, -3, -3, 2
 };
 
+static void test_qual_adj_pack_query_lazy(void) {
+	static int8_t qual_matrix[DZ_QUAL_MATRIX_SIZE];
+	for(int32_t i = 0; i < DZ_QUAL_MATRIX_SIZE; i++) {
+		qual_matrix[i] = (int8_t)(i % 16 % 5 == 0 ? 1 + i / 256 : -1 - i / 256);
+	}
+	uint8_t *qual = (uint8_t *)malloc(dz_unittest_query_length);
+	for(size_t i = 0; i < dz_unittest_query_length; i++) { qual[i] = (uint8_t)(i * 7 % 64); }
+	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, qual_matrix, 5, 1);
+	assert(dz != NULL);
+
+	size_t const len = dz_unittest_query_length;
+	struct dz_query_s const *q = dz_qual_adj_pack_query(dz, dz_unittest_query, qual, 0, (int64_t)len);
+	struct dz_query_s const *l = dz_qual_adj_pack_query_lazy(dz, dz_unittest_query, qual, 0, (int64_t)len);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+
+	struct dz_forefront_s const *f = aln_init.root, *g = aln_init.root;
+	for(size_t i = 0; i < len; i += 8) {
+		int32_t const rlen = (int32_t)dz_min2(len - i, 8);
+		f = dz_qual_adj_extend(dz, q, &f, 1, &dz_unittest_query[i], rlen, (uint32_t)i, aln_init.xt);
+		g = dz_qual_adj_extend(dz, l, &g, 1, &dz_unittest_query[i], rlen, (uint32_t)i, aln_init.xt);
+		assert(g->max == f->max);
+
+		struct dz_alignment_s const *a = dz_qual_adj_trace(dz, f), *b = dz_qual_adj_trace(dz, g);
+		assert(a != NULL && b != NULL && strcmp((char const *)a->path, (char const *)b->path) == 0);
+		if(i == 0) { assert(l->prof_end < l->arr_end); }
+	}
+	assert(g->mcap != NULL && dz_calc_max_qpos(g) == len);
+	dz_destroy(dz);
+	free(qual);
+}
+
 static void test_qual_adj_null_input(void) {
 	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
 
@@ -1295,6 +1353,7 @@ int main(void)
 	test_mem();
 	test_init();
 	test_pack_query();
+	test_pack_query_lazy();
 	test_extend_base();
 #ifndef DZ_PROTEIN
 	test_extend_base_revcomp();
@@ -1345,6 +1404,7 @@ int main(void)
 	test_extend_bonus();
 #ifdef DZ_QUAL_ADJ
 	test_qual_adj_null_input();
+	test_qual_adj_pack_query_lazy();
 	test_qual_adj_extend();
 	test_qual_adj_n();
 	test_qual_adj_asym();
