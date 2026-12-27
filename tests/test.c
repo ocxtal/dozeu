@@ -856,6 +856,24 @@ static void test_extend_xdrop_leading_drop(void) {
 	dz_destroy(dz);
 }
 
+/* the extension terminates when all the cells within the query are X-dropped */
+static void test_extend_xdrop_query_end(void) {
+	static int8_t const score_matrix[16] = {
+		50, -64, -64, -64, -64, 50, -64, -64, -64, -64, 50, -64, -64, -64, -64, 50
+	};
+	struct dz_s *dz = dz_init(score_matrix, 0, 100);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz, dz_ut_sel("AAAA", "\x0\x0\x0\x0", ""), 0, 4);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, 2);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("AAAACCC", "\x0\x0\x0\x0\x1\x1\x1", ""), 7, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == 200);
+	assert(dz_is_terminated(forefront));
+
+	dz_destroy(dz);
+}
+
 #ifdef DZ_SYMMETRIC_XDROP
 /* the score does not change when the query and the reference are swapped */
 static void test_extend_xdrop_symmetric(void) {
@@ -1296,6 +1314,7 @@ int main(void)
 	test_extend_xdrop_cell();
 	test_extend_xdrop_ext_gap_open();
 	test_extend_xdrop_leading_drop();
+	test_extend_xdrop_query_end();
 #ifdef DZ_SYMMETRIC_XDROP
 	test_extend_xdrop_symmetric();
 #endif
