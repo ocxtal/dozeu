@@ -124,8 +124,7 @@ extern "C" {
 #  define dz_die(...)               do { dz_print_error(__VA_ARGS__, ""); exit(1); } while(0)
 #endif
 
-/* vectorize */
-#define __dz_vectorize              /* follow the compiler options */
+#define __dz_maybe_unused           __attribute__(( unused ))
 
 /* inlining (FIXME: add appropriate __force_inline flag) */
 #define __dz_force_inline           inline
@@ -1096,7 +1095,7 @@ extern char const _dz(options)[1
  * qual_adj_score_matrix: series of DZ_NUM_QUAL_SCORES adjusted score matrices for each phred base qual (no offset)
  * gap penalties are in positive
  */
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_s *_dz(init_intl)(
     int8_t const *score_matrix,
     _qual_arg(int8_t const *qual_adj_score_matrix)
@@ -1180,7 +1179,7 @@ struct dz_s *_dz(init_intl)(
     return(self);
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_s *_dz(init)(
     int8_t const *score_matrix,
     _qual_arg(int8_t const *qual_adj_score_matrix)
@@ -1193,7 +1192,7 @@ struct dz_s *_dz(init)(
     ));
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_s *_dz(asym_init)(
     int8_t const *score_matrix,
     _qual_arg(int8_t const *qual_adj_score_matrix)
@@ -1211,7 +1210,7 @@ struct dz_s *_dz(asym_init)(
 #ifndef DZ_INCLUDE_ONCE
 
 /* fill the root (the leftmost) column */
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_alignment_init_s dz_align_init(
     struct dz_s *self,
     uint32_t max_gap_len)
@@ -1276,7 +1275,7 @@ struct dz_alignment_init_s dz_align_init(
  * Create an empty context with the same scoring parameters, also from the one created with dz_qual_adj_init.
  * The source may be in use by another thread.
  */
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_s *dz_clone(
     struct dz_s const *self)
 {
@@ -1295,7 +1294,7 @@ struct dz_s *dz_clone(
 /*
  * Destroy a dz_s object when you are done with it.
  */
-static __dz_vectorize
+static __dz_maybe_unused
 void dz_destroy(
     struct dz_s *self)
 {
@@ -1305,7 +1304,7 @@ void dz_destroy(
     return;
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 void dz_flush(
     struct dz_s *self)
 {
@@ -1319,7 +1318,7 @@ void dz_flush(
  * Limit must be greater than the memory required for the initialized, empty state.
  * Can only be called after dz_flush.
  */
-static __dz_vectorize
+static __dz_maybe_unused
 void dz_trim(
     struct dz_s *self,
     size_t max_bytes)
@@ -1348,7 +1347,7 @@ void dz_trim(
 
 #ifdef DZ_QUAL_ADJ
 /* for compatibility */
-static __dz_vectorize
+static __dz_maybe_unused
 void dz_qual_adj_flush(
     struct dz_s *self)
 {
@@ -1428,7 +1427,7 @@ void dz_qual_adj_flush(
 
 #define DZ_PROF_CHUNK               ( 128 )     /* in cells; multiple of 16 */
 
-static __dz_vectorize
+static __dz_maybe_unused
 void _dz(fill_profile)(
     struct dz_s const *self,
     struct dz_query_s *q,
@@ -1495,7 +1494,7 @@ void _dz(fill_profile)(
 #define _conv_base_vector(_v)       ( _mm_and_si128((_v), _mm_set1_epi8(0x1f)) )
 #endif
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_query_s *_dz(pack_query_lazy_forward)(
     struct dz_s *self,
     char const *query,
@@ -1543,7 +1542,7 @@ struct dz_query_s *_dz(pack_query_lazy_forward)(
     return(q);
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_query_s *_dz(pack_query_lazy_reverse)(
     struct dz_s *self,
     char const *query,
@@ -1590,7 +1589,7 @@ struct dz_query_s *_dz(pack_query_lazy_reverse)(
     return(q);
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_query_s *_dz(pack_query_lazy)(
     struct dz_s *self,
     char const *query,
@@ -1610,7 +1609,7 @@ struct dz_query_s *_dz(pack_query_lazy)(
     }
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_query_s *_dz(pack_query_forward)(
     struct dz_s *self,
     char const *query,
@@ -1625,7 +1624,7 @@ struct dz_query_s *_dz(pack_query_forward)(
     return(q);
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_query_s *_dz(pack_query_reverse)(
     struct dz_s *self,
     char const *query,
@@ -1640,7 +1639,7 @@ struct dz_query_s *_dz(pack_query_reverse)(
     return(q);
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_query_s *_dz(pack_query)(
     struct dz_s *self,
     char const *query,
@@ -1655,7 +1654,7 @@ struct dz_query_s *_dz(pack_query)(
     return(q);
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_forefront_s const *_dz(extend_intl)(
     struct dz_s *self,
     struct dz_query_s const *query,
@@ -1840,7 +1839,7 @@ struct dz_forefront_s const *_dz(extend_intl)(
  *
  * NOTE: DZ_N_AS_UNMATCHING_BASE is not recommended when dz_scan is used
  */
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_forefront_s const *_dz(extend)(
     struct dz_s *self,
     struct dz_query_s const *query,
@@ -1851,7 +1850,7 @@ struct dz_forefront_s const *_dz(extend)(
     return(_dz(extend_intl)(self, query, forefronts, n_forefronts, ref, rlen, rid, xt, INT16_MIN));
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_forefront_s const *_dz(scan)(
     struct dz_s *self,
     struct dz_query_s const *query,
@@ -1868,7 +1867,7 @@ struct dz_forefront_s const *_dz(scan)(
  * Position of the max. When the forefront does not have the end of a path (see dz_trace), rpos is rlen and qpos is
  * zero. Both are zero when the forefront is NULL. qpos is always positive otherwise.
  */
-static __dz_vectorize
+static __dz_maybe_unused
 int64_t dz_calc_max_rpos(
     struct dz_forefront_s const *forefront)
 {
@@ -1879,7 +1878,7 @@ int64_t dz_calc_max_rpos(
     return((int64_t)rpos);
 }
 
-static __dz_vectorize
+static __dz_maybe_unused
 uint64_t dz_calc_max_qpos(
     struct dz_forefront_s const *forefront)
 {
@@ -1910,7 +1909,7 @@ uint64_t dz_calc_max_qpos(
 }
 
 /* rpos (signed int) in upper 32bit, qpos (unsigned int) in lower 32bit */
-static __dz_vectorize
+static __dz_maybe_unused
 uint64_t dz_calc_max_pos(
     struct dz_forefront_s const *forefront)
 {
@@ -1992,7 +1991,7 @@ uint64_t dz_calc_max_pos(
  * Pass the forefront that gave the max. Returns NULL if it does not have the end of a positive-scoring path; the max
  * is zero, or was inherited from an incoming forefront. Also returns NULL if the forefront is NULL.
  */
-static __dz_vectorize
+static __dz_maybe_unused
 struct dz_alignment_s *_dz(trace)(
     struct dz_s *self,
     struct dz_forefront_s const *forefront)

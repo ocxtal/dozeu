@@ -781,6 +781,7 @@ static void test_extend_long_query(void) {
 	free(query);
 }
 
+#ifndef DZ_N_AS_UNMATCHING_BASE
 /* dz_scan skips the head of the reference */
 static void test_scan(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
@@ -820,6 +821,7 @@ static void test_scan(void) {
 
 	dz_destroy(dz);
 }
+#endif /* !DZ_N_AS_UNMATCHING_BASE */
 
 #ifdef DZ_FULL_LENGTH_BONUS
 static void test_extend_bonus(void) {
@@ -1178,6 +1180,7 @@ static void test_extend_xdrop_query_end(void) {
 	dz_destroy(dz);
 }
 
+#ifndef DZ_N_AS_UNMATCHING_BASE
 /* the head gap of the query is penalized even after the head is X-dropped */
 static void test_scan_leading_drop(void) {
 	struct dz_s *dz = dz_init(DZ_UNITTEST_SCORE_PARAMS);
@@ -1222,6 +1225,7 @@ static void test_scan_query_end(void) {
 
 	dz_destroy(dz);
 }
+#endif /* !DZ_N_AS_UNMATCHING_BASE */
 
 #ifdef DZ_SYMMETRIC_XDROP
 /* the score does not change when the query and the reference are swapped */
@@ -1251,6 +1255,7 @@ static void test_extend_xdrop_symmetric(void) {
 	dz_destroy(dz);
 }
 
+#ifndef DZ_N_AS_UNMATCHING_BASE
 /* the max is that of the cells left by the X-drop, even if a dropped one is higher within the node */
 static void test_scan_xdrop_symmetric(void) {
 	static int8_t const score_matrix[16] = {
@@ -1270,6 +1275,7 @@ static void test_scan_xdrop_symmetric(void) {
 
 	dz_destroy(dz);
 }
+#endif /* !DZ_N_AS_UNMATCHING_BASE */
 #endif /* DZ_SYMMETRIC_XDROP */
 #endif /* !DZ_PROTEIN */
 
@@ -1524,6 +1530,7 @@ static void test_qual_adj_clone(void) {
 	free(qual);
 }
 
+#ifndef DZ_N_AS_UNMATCHING_BASE
 /* dz_qual_adj_scan skips the head of the reference */
 static void test_qual_adj_scan(void) {
 	struct dz_s *dz = dz_qual_adj_init(dz_unittest_score_matrix, dz_unittest_qual_matrix, 5, 1);
@@ -1543,6 +1550,7 @@ static void test_qual_adj_scan(void) {
 
 	dz_destroy(dz);
 }
+#endif /* !DZ_N_AS_UNMATCHING_BASE */
 
 #ifdef DZ_FULL_LENGTH_BONUS
 static void test_qual_adj_bonus(void) {
