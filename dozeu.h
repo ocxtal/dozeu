@@ -126,8 +126,9 @@ extern "C" {
 
 #define __dz_maybe_unused           __attribute__(( unused ))
 
-/* inlining (FIXME: add appropriate __force_inline flag) */
+/* inlining */
 #define __dz_force_inline           inline
+#define __dz_always_inline          inline __attribute__((always_inline))
 #ifdef __cplusplus
 #  define dz_unused(x)
 #else
@@ -709,7 +710,8 @@ extern char const _dz(options)[1
     struct dz_forefront_s const **dst = (struct dz_forefront_s const **)dz_mem_stream_right_alloc( \
         dz_mem(self), (_n_forefronts), sizeof(struct dz_forefront_s *), sizeof(__m128i)); \
     struct dz_forefront_s const **src = (_forefronts); \
-    for(size_t i = 0; i < (_n_forefronts); i++) { dst[i] = src[i]; } \
+    /* hide i to keep the compiler from replacing the loop with a memcpy call, which spills the vectors for a few items */ \
+    for(size_t i = 0; i < (_n_forefronts); i++) { dst[i] = src[i]; __asm__("" : "+r"(i)); } \
     /* push head-cap info */ \
     struct dz_head_s *_head = (struct dz_head_s *)dz_mem_stream_alloc(dz_mem(self), sizeof(struct dz_head_s)); \
     _head->max = (_max); \
@@ -1390,12 +1392,10 @@ void dz_qual_adj_flush(
         _mm_store_si128((__m128i *)&(_dst)[(_ofs) + i], _mm_alignr_epi8(tv, pv, 15)); \
         pv = tv; \
     } \
+    _mm_store_si128((__m128i *)&(_dst)[(_ofs) + dz_rounddown(qlen, sizeof(__m128i))], _mm_set1_epi8((int8_t)(_pad))); \
     (_dst)[(_ofs) + dz_rounddown(qlen, sizeof(__m128i))] = (uint8_t)_mm_extract_epi8(pv, 15); \
     for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) { \
         (_dst)[(_ofs) + i + 1] = (_cell); \
-    } \
-    for(size_t i = qlen + 1, end = dz_roundup(qlen + 1, sizeof(__m128i)); i < end; i++) { \
-        (_dst)[(_ofs) + i] = (_pad); \
     } \
 }
 
@@ -1440,6 +1440,11 @@ void _dz(fill_profile)(
 
 #if defined(DZ_PROTEIN)
     for(size_t i = begin; i < end; i++) { dz_assert(q->arr[i] < DZ_MAT_SIZE); }
+    static uint8_t const pad_mask[32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+    };
+    __m128i const padv = _mm_loadu_si128((__m128i const *)&pad_mask[stride - (q->qlen + 1)]);
     for(size_t r = 0; r < _prof_rows(); r++, prof += stride) {
         int8_t const *conv = &self->protein_matrix[r * DZ_MAT_SIZE];
         __m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);
@@ -1451,7 +1456,10 @@ void _dz(fill_profile)(
         }
         if(begin == 0) { prof[0] = DZ_SCORE_OFS; }      /* row 0; zero score, used by dz_scan */
         /* set the padding to the minimum score */
-        for(size_t i = dz_max2(begin, (size_t)q->qlen + 1); i < end; i++) { prof[i] = 0xff; }
+        if(end == stride) {
+            __m128i *last = (__m128i *)&prof[stride - sizeof(__m128i)];
+            _mm_store_si128(last, _mm_or_si128(_mm_load_si128(last), padv));
+        }
     }
 #else
     static uint8_t const prof_rch[_prof_rows()] = { dz_rA, dz_rC, dz_rG, dz_rT, dz_rN };
@@ -1654,7 +1662,7 @@ struct dz_query_s *_dz(pack_query)(
     return(q);
 }
 
-static __dz_maybe_unused
+static __dz_always_inline
 struct dz_forefront_s const *_dz(extend_intl)(
     struct dz_s *self,
     struct dz_query_s const *query,
