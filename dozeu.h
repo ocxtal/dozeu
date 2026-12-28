@@ -1392,12 +1392,10 @@ void dz_qual_adj_flush(
         _mm_store_si128((__m128i *)&(_dst)[(_ofs) + i], _mm_alignr_epi8(tv, pv, 15)); \
         pv = tv; \
     } \
+    _mm_store_si128((__m128i *)&(_dst)[(_ofs) + dz_rounddown(qlen, sizeof(__m128i))], _mm_set1_epi8((int8_t)(_pad))); \
     (_dst)[(_ofs) + dz_rounddown(qlen, sizeof(__m128i))] = (uint8_t)_mm_extract_epi8(pv, 15); \
     for(size_t i = dz_rounddown(qlen, sizeof(__m128i)); i < qlen; i++) { \
         (_dst)[(_ofs) + i + 1] = (_cell); \
-    } \
-    for(size_t i = qlen + 1, end = dz_roundup(qlen + 1, sizeof(__m128i)); i < end; i++) { \
-        (_dst)[(_ofs) + i] = (_pad); \
     } \
 }
 
