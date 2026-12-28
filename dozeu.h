@@ -847,14 +847,14 @@ void *dz_mem_stream_right_alloc(
 #endif
 
 #ifndef DZ_PROTEIN
-#define _init_rch(_query, _rt, _rrem) \
-    uint32_t rch = conv[_base_idx(_rt[-_rrem])]; \
+#define _init_rch(_query, _ref, _ridx) \
+    uint32_t rch = conv[_base_idx((_ref)[_ridx])]; \
     int8_t const *parr = (int8_t const *)&(_query)->arr[ \
         (size_t)(_query)->arr_end * (_input_rows() + (rch > dz_rT ? 4 : rch)) \
     ];
 #else /* DZ_PROTEIN */
-#define _init_rch(_query, _rt, _rrem) \
-    uint32_t rch = _rt[-_rrem] & 0x1f; \
+#define _init_rch(_query, _ref, _ridx) \
+    uint32_t rch = (uint8_t)(_ref)[_ridx] & 0x1f; \
     dz_assert(rch < DZ_MAT_SIZE); \
     int8_t const *parr = (int8_t const *)&(_query)->arr[(size_t)(_query)->arr_end * (_input_rows() + rch)];
 #endif
@@ -1761,16 +1761,16 @@ struct dz_forefront_s const *_dz(extend_intl)(
         pdp = cdp;
     }
 
-    /* fetch the first base */
+    /* the next base is ref[rofs - rrem]; backwards from ref[-1] if rlen is negative */
     int64_t rrem = rlen, dir = rlen < 0 ? 1 : -1;
-    uint8_t const *rt = (uint8_t const *)&ref[rrem - (rlen < 0)];
+    int64_t const rofs = rrem - (rlen < 0);
 
     /* the extension below the band decreases by gev per row until it falls below max - xt */
     size_t const max_ext = 1 + (xt + DZ_SCORE_OFS) / (L * self->gev[0]);
     int32_t const rebase_max = DZ_CELL_REBASE_MAX - (int32_t)(L * self->gev[0]);    /* gevr is added to the cells */
     _reserve_profile(query, w.r.epos);
     while(rrem != 0 && w.r.spos < w.r.epos) {
-        _init_rch(query, rt, rrem);
+        _init_rch(query, ref, rofs - rrem);
         /* rebase the scores before they overflow; not for dz_scan whose head score is absolute */
         int32_t const rebase = (init_s != 0 && _xinc > rebase_max) ? _xinc - 1 : 0;     /* dz_gt needs a positive inc */
         struct dz_swgv_s *cdp = _begin_column(
