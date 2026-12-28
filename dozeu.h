@@ -640,6 +640,38 @@ void *dz_mem_stream_right_alloc(
 
 #endif /* DZ_INCLUDE_ONCE */
 
+/* DZ_QUAL_ADJ renames the functions to dz_qual_adj_* and adds arguments for the qualities */
+#ifdef DZ_QUAL_ADJ
+#define _dz(_name)                  dz_qual_adj_##_name
+#define _qual_arg(...)              __VA_ARGS__,
+#else
+#define _dz(_name)                  dz_##_name
+#define _qual_arg(...)
+#endif
+
+/* a compile error if the same API is included again with different options */
+extern char const _dz(options)[1
+#ifdef DZ_FULL_LENGTH_BONUS
+    + 1
+#endif
+#ifdef DZ_N_AS_UNMATCHING_BASE
+    + 2
+#endif
+#ifdef DZ_EXACT_BLAST
+    + 4
+#endif
+#ifdef DZ_SYMMETRIC_XDROP
+    + 8
+#endif
+];
+
+#if (defined(DZ_QUAL_ADJ) && !defined(DZ_INCLUDE_QUAL_ADJ_API)) || (!defined(DZ_QUAL_ADJ) && !defined(DZ_INCLUDE_PLAIN_API))
+#ifdef DZ_QUAL_ADJ
+#  define DZ_INCLUDE_QUAL_ADJ_API
+#else
+#  define DZ_INCLUDE_PLAIN_API
+#endif
+
 /*
  * DP macros; these are not functions so that the entire DP is optimized as a unit.
  * The constant vectors are loaded at the head of dz_extend_intl.
@@ -1042,15 +1074,6 @@ void *dz_mem_stream_right_alloc(
     _xdrop_vector(ts); \
     e = te; f = tf; \
 }
-
-/* DZ_QUAL_ADJ renames the functions to dz_qual_adj_* and adds arguments for the qualities */
-#ifdef DZ_QUAL_ADJ
-#define _dz(_name)                  dz_qual_adj_##_name
-#define _qual_arg(...)              __VA_ARGS__,
-#else
-#define _dz(_name)                  dz_##_name
-#define _qual_arg(...)
-#endif
 
 #ifdef DZ_FULL_LENGTH_BONUS
 #define _bonus_arg(...)             __VA_ARGS__,
@@ -2130,8 +2153,6 @@ _trace_head:;
 #undef _max_with_bonus
 #undef _xinc
 #undef _update_vector
-#undef _dz
-#undef _qual_arg
 #undef _bonus_arg
 #undef _calc_context_size
 #undef _assert_scores
@@ -2160,6 +2181,11 @@ _trace_head:;
 #undef _find_forefront
 #undef _load_prev_cap
 #undef _debug_trace
+
+#endif /* DZ_INCLUDE_PLAIN_API, DZ_INCLUDE_QUAL_ADJ_API */
+
+#undef _dz
+#undef _qual_arg
 
 #ifdef __cplusplus
 };  /* extern "C" { */

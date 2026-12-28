@@ -7,6 +7,7 @@
 #  define DZ_QUAL_ADJ
 #  include "dozeu.h"
 #endif
+#include "dozeu.h"		/* no effect */
 
 /* after dozeu.h, to enable only the assert() in tests regardless of the build flags */
 #undef NDEBUG
