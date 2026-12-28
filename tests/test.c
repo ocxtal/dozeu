@@ -583,6 +583,30 @@ static void test_extend_reverse_long(void) {
 	dz_destroy(dz);
 }
 
+/* the insertion and the deletion have their own open and extension penalties */
+static void test_extend_asym_gap(void) {
+	struct dz_s *dz = dz_asym_init(dz_unittest_score_matrix, 4, 1, 3, 2);
+	assert(dz != NULL);
+
+	struct dz_query_s const *q = dz_pack_query(dz,
+		dz_ut_sel("ACGTAC" "TT" "GGATCA" "CTTAGC",
+			"\x0\x1\x2\x3\x0\x1" "\x3\x3" "\x2\x2\x0\x3\x1\x0" "\x1\x3\x3\x0\x2\x1",
+			"MATLVQ" "WW" "TGKAKQ" "LTLLGF"), dz_ut_bonus_arg(0) 20);
+	struct dz_alignment_init_s aln_init = dz_align_init(dz, DZ_UNITTEST_MAX_GAP_LEN);
+	struct dz_forefront_s const *forefront = dz_extend(dz, q, &aln_init.root, 1,
+		dz_ut_sel("ACGTAC" "GGATCA" "GGG" "CTTAGC",
+			"\x0\x1\x2\x3\x0\x1" "\x2\x2\x0\x3\x1\x0" "\x2\x2\x2" "\x1\x3\x3\x0\x2\x1",
+			"MATLVQ" "TGKAKQ" "WWW" "LTLLGF"), 21, 1, aln_init.xt);
+	assert(forefront != NULL && forefront->max == dz_ut_sel(21, 21, 71));
+
+	struct dz_alignment_s const *aln = dz_trace(dz, forefront);
+	assert(aln != NULL && aln->score == dz_ut_sel(21, 21, 71));
+	assert(strcmp((char const *)aln->path,
+		"\x02\x02\x02\x02\x02\x02\x03\x03\x02\x02\x02\x02\x02\x02\x04\x04\x04\x02\x02\x02\x02\x02\x02") == 0);
+
+	dz_destroy(dz);
+}
+
 /* the scores exceed the 16-bit cell range within a node */
 static void test_extend_long(void) {
 	size_t const len = 20000;
@@ -1560,6 +1584,7 @@ int main(void)
 	test_trace_head_ins();
 	test_trace_del_merge();
 	test_extend_reverse_long();
+	test_extend_asym_gap();
 	test_extend_long();
 	test_extend_merge_long();
 	test_extend_short_query();
