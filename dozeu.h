@@ -23,7 +23,8 @@
  *   DZ_SYMMETRIC_XDROP       X-drop on each cell, symmetric between the query and the reference
  *   DZ_CIGAR_OP              path characters for X, =, I and D from the lowest byte, 0x04030201 by default
  *   dz_cmp_max(x, y)         comparison that updates the max, which decides among ties
- *   DEBUG, DZ_PRINT_VECTOR   debug output
+ *   DZ_DEBUG                 debug output
+ *   DZ_PRINT_VECTOR          add the vectors to the debug output
  * Sequences need not be terminated with '\0'.
  *
  * References
@@ -109,18 +110,18 @@ extern "C" {
 #define dz_pp_cat(x, y)             dz_pp_cat_intl(x, y)
 #define dz_static_assert(expr)      typedef char dz_pp_cat(_st_, __LINE__)[(expr) ? 1 : -1]
 
-#define dz_print_error(fmt, ...) { \
+#define dz_print_error(fmt, ...) do { \
     fprintf(stderr, "[%s: %s(%d)] " fmt "%s\n", __FILE__, __func__, __LINE__, __VA_ARGS__); \
-}
+} while(0)
 
-#ifdef DEBUG
-#  define dz_debug(...)                { dz_print_error(__VA_ARGS__, ""); }
+#ifdef DZ_DEBUG
+#  define dz_debug(...)             dz_print_error(__VA_ARGS__, "")
 #else
-#  define dz_debug(...)                ;
+#  define dz_debug(...)             do {} while(0)
 #endif
 /* called when memory allocation fails; must not return */
 #ifndef dz_die
-#  define dz_die(...)               { dz_print_error(__VA_ARGS__, ""); exit(1); }
+#  define dz_die(...)               do { dz_print_error(__VA_ARGS__, ""); exit(1); } while(0)
 #endif
 
 /* vectorize */
@@ -146,7 +147,7 @@ extern "C" {
 #define dz_is_all_zero(x)           ( _mm_test_all_zeros((x), (x)) == 1 )
 
 #ifdef DZ_PRINT_VECTOR
-#define dz_print_vector(v) { \
+#define dz_print_vector(v) do { \
     dz_debug("%s (%d, %d, %d, %d, %d, %d, %d, %d)", #v, \
         dz_rm_ofs(_mm_extract_epi16(v, 7)), \
         dz_rm_ofs(_mm_extract_epi16(v, 6)), \
@@ -156,9 +157,9 @@ extern "C" {
         dz_rm_ofs(_mm_extract_epi16(v, 2)), \
         dz_rm_ofs(_mm_extract_epi16(v, 1)), \
         dz_rm_ofs(_mm_extract_epi16(v, 0))); \
-}
+} while(0)
 #else
-#define dz_print_vector(v)             ;
+#define dz_print_vector(v)          do {} while(0)
 #endif
 
 dz_static_assert(dz_add_ofs(DZ_CELL_MIN) == 0);     /* the vector shifts fill in the minimum */
