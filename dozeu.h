@@ -1442,6 +1442,11 @@ void _dz(fill_profile)(
 
 #if defined(DZ_PROTEIN)
     for(size_t i = begin; i < end; i++) { dz_assert(q->arr[i] < DZ_MAT_SIZE); }
+    static uint8_t const pad_mask[32] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+    };
+    __m128i const padv = _mm_loadu_si128((__m128i const *)&pad_mask[stride - (q->qlen + 1)]);
     for(size_t r = 0; r < _prof_rows(); r++, prof += stride) {
         int8_t const *conv = &self->protein_matrix[r * DZ_MAT_SIZE];
         __m128i const lcv = _mm_loadu_si128((__m128i const *)&conv[0]);
@@ -1453,7 +1458,10 @@ void _dz(fill_profile)(
         }
         if(begin == 0) { prof[0] = DZ_SCORE_OFS; }      /* row 0; zero score, used by dz_scan */
         /* set the padding to the minimum score */
-        for(size_t i = dz_max2(begin, (size_t)q->qlen + 1); i < end; i++) { prof[i] = 0xff; }
+        if(end == stride) {
+            __m128i *last = (__m128i *)&prof[stride - sizeof(__m128i)];
+            _mm_store_si128(last, _mm_or_si128(_mm_load_si128(last), padv));
+        }
     }
 #else
     static uint8_t const prof_rch[_prof_rows()] = { dz_rA, dz_rC, dz_rG, dz_rT, dz_rN };
