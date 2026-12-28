@@ -1105,7 +1105,7 @@ struct dz_s *_dz(init_intl)(
     uint16_t del_extend)
 {
     dz_assert(gap_extend > 0 && del_extend > 0);
-    dz_assert(gap_extend <= DZ_CELL_REBASE_MAX / 8);
+    dz_assert(gap_extend < DZ_CELL_REBASE_MAX / 8);
     dz_assert(gap_open + 7 * gap_extend <= INT16_MAX);      /* the root column has at least eight cells */
     /* DZ_SCORE_OFS - score must be in [0, INT8_MAX] */
 #ifdef DZ_PROTEIN
