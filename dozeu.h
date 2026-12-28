@@ -178,12 +178,6 @@ struct dz_query_s {
 };
 typedef struct dz_query_s dz_query_t;
 
-/* node (reference) */
-struct dz_node_s {
-    int32_t id, len;
-    uint8_t const *ptr;
-};
-
 /*
  * The Dozeu DP matrix for a node looks like:
  * - A head column, containing
